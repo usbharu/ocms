@@ -946,6 +946,7 @@ Upload Session作成時の任意の `group_id` は、省略またはdefaultな�
 | `runtime.requests` | Counter | Python RuntimeのHTTP要求件数（operation・outcome別） |
 | `http.server.request.duration` | Histogram | HTTP処理時間。Python Runtimeは全推論APIの成功・失敗をoperation・outcome別に記録 |
 | `media.crypto.bytes` | Counter | 暗号化・復号バイト数 |
+| `service.uptime` | Gauge | プロセスの稼働秒数。トラフィックが無くても10秒ごとに出力し、系列の欠落を停止とみなす |
 
 `asset_id`、`blob_id`、`upload_id`のような高カーディナリティ値はMetric属性に入れず、Trace/Log側に記録する。
 

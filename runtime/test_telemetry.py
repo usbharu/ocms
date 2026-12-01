@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import os
+import time
 import unittest
 from unittest.mock import patch
 
@@ -119,7 +120,8 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual({a.key for a in span.attributes}, {'http.response.status_code'})
             self.assertEqual(list(span.events), [])
         self.assertEqual({m.name for m in metrics}, {
-            'runtime.requests', 'http.server.request.duration', 'media.embedding.duration'})
+            'service.uptime', 'runtime.requests', 'http.server.request.duration',
+            'media.embedding.duration'})
         duration = next(m for m in metrics if m.name == 'http.server.request.duration')
         self.assertEqual(sum(p.count for p in duration.histogram.data_points), 4)
         self.assertEqual(len(logs), 4)
@@ -143,6 +145,20 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(sum(p.count for p in duration.histogram.data_points), 4)
         self.assertEqual(len(logs), 4)
         self.assertTrue(all(l.body.string_value.endswith('.failed') for l in logs))
+
+    def test_idle_service_exports_uptime_without_request_traffic(self):
+        # /healthz is not instrumented, so a runtime with no inference requests
+        # would export nothing at all. The uptime gauge keeps one series alive.
+        with patch('telemetry.HEARTBEAT_INTERVAL_SECONDS', 0.05):
+            with TestClient(application()) as client:
+                self.assertEqual(client.get('/healthz').status_code, 200)
+                time.sleep(0.2)
+        spans, metrics, logs = self.signals()
+        self.assertEqual(spans, [])
+        self.assertEqual(logs, [])
+        self.assertEqual([m.name for m in metrics], ['service.uptime'])
+        self.assertGreaterEqual(len(metrics[0].gauge.data_points), 1)
+        self.assertGreaterEqual(metrics[0].gauge.data_points[-1].as_double, 0)
 
     def test_apps_keep_separate_resources(self):
         # Importing another app must not bind instrumentation to the first SDK.
