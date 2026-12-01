@@ -29,6 +29,12 @@ import (
 var counters = map[string]metric.Int64Counter{}
 var histograms = map[string]metric.Float64Histogram{}
 
+// heartbeatInterval is how often the process exports its own uptime. The
+// series must exist even while the service receives no traffic, so that a
+// collector can tell "idle service" apart from "service gone". Exported as a
+// variable so tests can shorten it.
+var heartbeatInterval = 10 * time.Second
+
 func Count(ctx context.Context, name string, n int64, attrs ...attribute.KeyValue) {
 	if c := counters[name]; c != nil {
 		c.Add(ctx, n, metric.WithAttributes(attrs...))
@@ -133,7 +139,31 @@ func Telemetry(ctx context.Context, name string) (func(context.Context) error, e
 		}
 		histograms[n] = h
 	}
+	// A service that only answers /healthz records no HTTP request, so it would
+	// otherwise export nothing at all and look identical to a dead service in
+	// Mimir. Record uptime continuously so at least one series always exists.
+	uptime, err := meter.Float64Gauge("service.uptime", metric.WithUnit("s"), metric.WithDescription("Seconds since the process started; exported continuously so an absent series means the service is not running."))
+	if err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			uptime.Record(context.Background(), time.Since(started).Seconds())
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	return func(ctx context.Context) error {
+		close(stop)
+		<-stopped
 		return errors.Join(lp.Shutdown(ctx), mp.Shutdown(ctx), tp.Shutdown(ctx))
 	}, nil
 }
