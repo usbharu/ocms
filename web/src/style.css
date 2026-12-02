@@ -720,6 +720,7 @@ summary {
   padding: 2px 4px 2px 10px;
   font-size: 12px;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: Tag chip labels are not detail metadata spans. */
 .tag-chip > span {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1067,6 +1068,7 @@ summary .count {
   color: #aab7af;
   font-size: 11px;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: Viewer header buttons set font size; the hover rule only sets background. */
 .viewer-header .ui-button {
   font-size: 26px;
 }
@@ -1113,6 +1115,7 @@ summary .count {
   width: min(640px, 90%);
   text-align: center;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: Viewer audio icons are not detail metadata spans. */
 .viewer-audio > span {
   display: block;
   font-size: 100px;
@@ -1138,6 +1141,7 @@ summary .count {
   align-items: center;
   gap: 4px;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: Viewer footer links are not rendition links. */
 .viewer-footer a {
   color: #b4dec2;
   font-size: 12px;
@@ -1250,6 +1254,7 @@ summary .count {
   display: grid;
   gap: 8px;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: Tag sort labels are not detail metadata spans. */
 .tag-sort > span {
   color: var(--muted-foreground);
   font-size: 12px;
@@ -1673,7 +1678,12 @@ summary .count {
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--border);
 }
-.series-members li > span:not(.thumbnail),
+.series-members li > span:not(.thumbnail) {
+  flex: 1;
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: Series member links are not rendition links. */
 .series-members li > a {
   flex: 1;
   min-width: 100px;
@@ -1765,6 +1775,7 @@ summary .count {
   width: auto;
   max-width: 24rem;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: Group list labels are not tag list labels. */
 .group-list li > span {
   display: flex;
   gap: 0.5rem;
