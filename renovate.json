@@ -3,7 +3,7 @@
   "extends": [
     "config:recommended"
   ],
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "packageRules": [
     {
       "description": "Automerge minor and patch updates after all CI checks pass",
