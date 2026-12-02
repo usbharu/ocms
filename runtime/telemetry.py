@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
+import threading
 import time
 from opentelemetry import trace
 from opentelemetry.propagate import extract
@@ -16,6 +17,12 @@ from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+
+
+# How often the process exports its own uptime. A runtime that only answers
+# /healthz records nothing else, so without this an idle service exports an
+# empty payload and looks identical to a dead one in Mimir.
+HEARTBEAT_INTERVAL_SECONDS = 10.0
 
 
 def instrument(app, service_name='embedding-runtime'):
@@ -35,6 +42,9 @@ def instrument(app, service_name='embedding-runtime'):
     duration = meter.create_histogram('media.embedding.duration', unit='s')
     request_duration = meter.create_histogram('http.server.request.duration', unit='s')
     requests = meter.create_counter('runtime.requests')
+    uptime = meter.create_gauge('service.uptime', unit='s',
+        description='Seconds since the process started; exported continuously so '
+                    'an absent series means the service is not running.')
     logger = logging.getLogger('ocms.' + service_name)
     logger.setLevel(logging.INFO); logger.propagate = False
     handlers = []
@@ -78,12 +88,29 @@ def instrument(app, service_name='embedding-runtime'):
         for handler in handlers:
             logger.removeHandler(handler)
             handler.close()
+    def heartbeat(stop):
+        started = time.monotonic()
+        while True:
+            uptime.set(time.monotonic() - started)
+            if stop.wait(HEARTBEAT_INTERVAL_SECONDS):
+                return
     previous_lifespan = app.router.lifespan_context
     @asynccontextmanager
     async def lifespan(instance):
         async with previous_lifespan(instance):
+            # The heartbeat runs only when an exporter is configured, because a
+            # provider without readers has nothing to publish.
+            stop = threading.Event()
+            thread = None
+            if enabled:
+                thread = threading.Thread(target=heartbeat, args=(stop,),
+                                          name='ocms-telemetry-heartbeat', daemon=True)
+                thread.start()
             try:
                 yield
             finally:
+                stop.set()
+                if thread is not None:
+                    thread.join(timeout=HEARTBEAT_INTERVAL_SECONDS + 1)
                 shutdown()
     app.router.lifespan_context = lifespan

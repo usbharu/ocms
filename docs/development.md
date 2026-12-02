@@ -292,6 +292,8 @@ docker compose up -d --wait
 
 アプリ側は `OTEL_EXPORTER_OTLP_ENDPOINT` が設定されていればOTLP/HTTPでTrace / Metric / Logを送信します。GoはOTel SDKとslogブリッジ、RuntimeはPython SDKを使います。URL・クエリ・Cookie・リクエスト本文・生の例外メッセージを属性へ渡さず、HTTP計測は許可した属性だけを出力します。既定では外部Exporterを使わず、構造化ログを標準出力へ書きます。
 
+Go全5サービスとRuntimeは、リクエストが無い間も `service.uptime`（Gauge・秒）を10秒ごとに出力します。`/healthz` はHTTP計測の対象外なので、閑散なサービスが何も送らずに「停止」と区別できなくなるのを避けるためです。Collector側で系列が数分欠けた場合はプロセスの停止として扱えます。
+
 Runtimeイメージの推論APIは `service.name=embedding-runtime`、推薦APIは `service.name=recommendation-engine` で識別します。通常構成では `.env` の `OTEL_EXPORTER_OTLP_ENDPOINT` にコンテナから到達できるベースURL（例：`http://collector:4318`）を設定し、`docker compose up -d runtime recommender` で反映します。検証構成では両サービスを同梱Collectorへ接続します。
 
 RuntimeはW3C `traceparent` を引き継ぎ、`runtime.requests` と `http.server.request.duration`（秒）を `operation`・`outcome` 別に記録します。Embeddingは従来の `media.embedding.duration` も出力します。HTTPエラーと未処理例外も計測し、`/healthz` は除外します。終了時にSDKをシャットダウンして保留中の出力を送信します。モデル不要の回帰テストは、前述のRuntime用venvで次を実行します。ネットワーク境界を置き換え、実際のOTLPデータでTraceの親子関係・Metric・相関Log・機密情報の非出力を確認します。

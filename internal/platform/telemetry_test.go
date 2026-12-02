@@ -8,13 +8,72 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	"google.golang.org/protobuf/proto"
 )
+
+// A service that only answers /healthz records no request, so without the
+// uptime heartbeat it would export nothing and look dead to the collector.
+func TestTelemetryExportsUptimeWithoutTraffic(t *testing.T) {
+	previousInterval := heartbeatInterval
+	heartbeatInterval = 20 * time.Millisecond
+	defer func() { heartbeatInterval = previousInterval }()
+	payloads := make(chan []byte, 8)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path == "/v1/metrics" {
+			select {
+			case payloads <- body:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	shutdown, err := Telemetry(context.Background(), "telemetry-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case body := <-payloads:
+			var request colmetricpb.ExportMetricsServiceRequest
+			if err := proto.Unmarshal(body, &request); err != nil {
+				t.Fatal(err)
+			}
+			for _, resource := range request.ResourceMetrics {
+				for _, scope := range resource.ScopeMetrics {
+					for _, metric := range scope.Metrics {
+						if metric.Name == "service.uptime" {
+							return
+						}
+					}
+				}
+			}
+		case <-deadline:
+			t.Fatal("service.uptime was not exported without request traffic")
+		}
+	}
+}
 
 func TestHTTPTracePropagationAndPrivacy(t *testing.T) {
 	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
