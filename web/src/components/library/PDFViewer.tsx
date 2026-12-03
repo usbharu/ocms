@@ -4,6 +4,7 @@ import {
   type PDFDocumentProxy,
 } from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'react';
+import { AmbientBackdrop } from './AmbientBackdrop';
 import { PageNavigation } from './PageNavigation';
 
 GlobalWorkerOptions.workerSrc = new URL(
@@ -17,12 +18,14 @@ export default function PDFViewer({
   zoom,
   offset,
   onPageChange,
+  ambientURL,
 }: {
   url: string;
   initialPage: number;
   zoom: number;
   offset: { x: number; y: number };
   onPageChange?: (page: number) => void;
+  ambientURL?: string;
 }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(initialPage);
@@ -125,6 +128,7 @@ export default function PDFViewer({
   return (
     <div className="pdf-viewer">
       <div className="pdf-page" ref={container}>
+        {ambientURL && <AmbientBackdrop url={ambientURL} />}
         {loading && (
           <p className="pdf-message" role="status">
             PDFを読み込み中…
@@ -135,6 +139,7 @@ export default function PDFViewer({
         ) : (
           <canvas
             ref={canvas}
+            className="pdf-canvas"
             aria-label={`PDF ${page}ページ目`}
             role="img"
             style={{

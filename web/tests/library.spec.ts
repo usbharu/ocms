@@ -1085,14 +1085,18 @@ test('ambient backdrop fills image margins and remembers its toggle', async ({
     .dblclick();
   const viewer = page.getByRole('dialog', { name: 'ファイル閲覧' });
   const toggle = viewer.getByRole('button', { name: 'アンビエントモード' });
+  const ambient = viewer.locator('canvas.viewer-ambient');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(viewer.locator('.viewer-ambient')).toHaveCSS(
-    'background-image',
-    /\/api\/v1\/assets\/image\/preview/,
+  await expect(ambient).toHaveAttribute(
+    'data-src',
+    '/api/v1/assets/image/preview',
   );
+  await expect
+    .poll(() => ambient.evaluate((node) => node.width))
+    .toBeGreaterThan(1);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await expect(viewer.locator('.viewer-ambient')).toHaveCount(0);
+  await expect(ambient).toHaveCount(0);
   await viewer.getByRole('button', { name: '閲覧を閉じる' }).click();
   await page
     .getByRole('button', { name: fixtures[0].filename, exact: true })
@@ -1150,8 +1154,8 @@ test('PDF renders real pages under the BFF CSP, zooms and navigates files', asyn
   await expect(
     viewer.getByRole('img', { name: 'PDF 2ページ目' }),
   ).toBeVisible();
-  await expect(viewer.locator('.viewer-ambient')).toHaveCSS(
-    'background-image',
+  await expect(viewer.locator('.viewer-ambient')).toHaveAttribute(
+    'data-src',
     /page=2/,
   );
   await expect(
@@ -1164,8 +1168,8 @@ test('PDF renders real pages under the BFF CSP, zooms and navigates files', asyn
   await expect(
     viewer.getByRole('img', { name: 'PDF 1ページ目' }),
   ).toBeVisible();
-  await expect(viewer.locator('.viewer-ambient')).toHaveCSS(
-    'background-image',
+  await expect(viewer.locator('.viewer-ambient')).toHaveAttribute(
+    'data-src',
     /page=1/,
   );
   await viewer.getByRole('button', { name: '拡大', exact: true }).click();
@@ -1178,7 +1182,7 @@ test('PDF renders real pages under the BFF CSP, zooms and navigates files', asyn
   ).toBeInViewport();
   expect(
     await viewer
-      .locator('canvas')
+      .locator('.pdf-canvas')
       .evaluate(
         (canvas: HTMLCanvasElement) =>
           canvas.getContext('2d')?.getImageData(100, 100, 1, 1).data[3],

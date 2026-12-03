@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Asset, Rendition } from '../../lib/assets';
 import { Button } from '../ui/button';
+import { AmbientBackdrop } from './AmbientBackdrop';
 import { FavoriteButton } from './FavoriteButton';
 import { PageNavigation } from './PageNavigation';
 
@@ -292,12 +293,8 @@ export function AssetViewer({
           <p role="alert">{error} 下のリンクから元ファイルを開けます。</p>
         ) : (
           <>
-            {ambientURL && (
-              <div
-                className="viewer-ambient"
-                aria-hidden="true"
-                style={{ backgroundImage: `url("${ambientURL}")` }}
-              />
+            {isImage && !pagination && ambientURL && (
+              <AmbientBackdrop url={ambientURL} />
             )}
             <div
               className="viewer-content"
@@ -313,6 +310,7 @@ export function AssetViewer({
                 pagination ? (
                   <div className="pdf-viewer">
                     <div className="pdf-page">
+                      {ambientURL && <AmbientBackdrop url={ambientURL} />}
                       <img
                         className="viewer-page-image"
                         key={contentURL}
@@ -345,6 +343,7 @@ export function AssetViewer({
                     zoom={zoom}
                     offset={offset}
                     onPageChange={setPdfPage}
+                    ambientURL={ambientURL}
                   />
                 </Suspense>
               ) : /^(video|audio)\//.test(asset.mime_type) &&
