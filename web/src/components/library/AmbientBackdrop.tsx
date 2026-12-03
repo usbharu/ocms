@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 // viewer. Keeping it small also bounds the cost of the edge sampling.
 const maxTextureSide = 240;
 const edgeSample = 2;
-const edgeFade = 64;
+const overlayFade = 120;
 
 function makeCanvas(width: number, height: number) {
   const canvas = document.createElement('canvas');
@@ -110,25 +110,6 @@ function blurCanvas(source: HTMLCanvasElement, blur: number) {
   return result.canvas;
 }
 
-function drawCover(
-  source: HTMLImageElement,
-  context: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) {
-  const imageAspect = source.naturalWidth / source.naturalHeight;
-  const viewerAspect = width / height;
-  const drawnWidth = imageAspect > viewerAspect ? height * imageAspect : width;
-  const drawnHeight = imageAspect > viewerAspect ? height : width / imageAspect;
-  context.drawImage(
-    source,
-    (width - drawnWidth) / 2,
-    (height - drawnHeight) / 2,
-    drawnWidth,
-    drawnHeight,
-  );
-}
-
 function drawEdgeScene(
   source: HTMLImageElement,
   context: CanvasRenderingContext2D,
@@ -231,43 +212,48 @@ function drawEdgeScene(
     );
 }
 
-// Keep the image-edge layer opaque next to the media, then fade it into the
-// wider blurred copy so the transition has no hard boundary.
-function featherEdges(
-  source: HTMLCanvasElement,
-  x: number,
-  y: number,
+// Fade the ambient toward the viewer frame so the color change starts at the
+// screen edge and reaches the image edge without a hard boundary.
+function addEdgeGradient(
+  context: CanvasRenderingContext2D,
   width: number,
   height: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
   fade: number,
 ) {
-  const context = source.getContext('2d');
-  const mask = makeCanvas(source.width, source.height);
-  if (!context || !mask) return;
-  const image = mask.context.createImageData(source.width, source.height);
-  const left = x;
-  const right = x + width;
-  const top = y;
-  const bottom = y + height;
-  for (let py = 0; py < source.height; py++) {
+  const image = context.getImageData(0, 0, width, height);
+  const edgeRange = Math.max(1, Math.min(width, height) * 0.42);
+  for (let py = 0; py < height; py++) {
     const dy = py < top ? top - py : py > bottom ? py - bottom : 0;
-    for (let px = 0; px < source.width; px++) {
+    for (let px = 0; px < width; px++) {
+      const edgeDistance = Math.min(px, py, width - 1 - px, height - 1 - py);
+      const edgeFactor = Math.max(0, 1 - edgeDistance / edgeRange);
+      if (edgeFactor <= 0) continue;
       const dx = px < left ? left - px : px > right ? px - right : 0;
       const distance = Math.hypot(dx, dy);
-      if (distance >= fade) continue;
-      image.data[(py * source.width + px) * 4 + 3] = Math.round(
-        (1 - distance / fade) * 255,
+      const mediaFactor = Math.min(1, distance / fade);
+      const alpha = 0.8 * edgeFactor * mediaFactor;
+      if (alpha <= 0) continue;
+      const index = (py * width + px) * 4;
+      image.data[index] = Math.round(
+        image.data[index] * (1 - alpha) + 16 * alpha,
+      );
+      image.data[index + 1] = Math.round(
+        image.data[index + 1] * (1 - alpha) + 19 * alpha,
+      );
+      image.data[index + 2] = Math.round(
+        image.data[index + 2] * (1 - alpha) + 17 * alpha,
       );
     }
   }
-  mask.context.putImageData(image, 0, 0);
-  context.globalCompositeOperation = 'destination-in';
-  context.drawImage(mask.canvas, 0, 0);
-  context.globalCompositeOperation = 'source-over';
+  context.putImageData(image, 0, 0);
 }
 
-// Extend the image's edge pixels outward for the immediate boundary, then let
-// a heavily blurred cover copy fill the rest of the viewer with image color.
+// Extend the image's edge colors outward, soften them, then fade the result
+// into the viewer edges as a smooth color gradient.
 export function AmbientBackdrop({ url }: { url: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -308,10 +294,8 @@ export function AmbientBackdrop({ url }: { url: string }) {
       const x = areaX + (areaWidth - drawnWidth) / 2;
       const y = areaY + (areaHeight - drawnHeight) / 2;
 
-      const scene = makeCanvas(textureWidth, textureHeight);
       const edge = makeCanvas(textureWidth, textureHeight);
-      if (!scene || !edge) return;
-      drawCover(source, scene.context, textureWidth, textureHeight);
+      if (!edge) return;
       drawEdgeScene(
         source,
         edge.context,
@@ -322,27 +306,28 @@ export function AmbientBackdrop({ url }: { url: string }) {
         drawnWidth,
         drawnHeight,
       );
-      featherEdges(
-        edge.canvas,
-        x,
-        y,
-        drawnWidth,
-        drawnHeight,
-        Math.max(1, edgeFade * (textureWidth / width)),
-      );
-      scene.context.drawImage(edge.canvas, 0, 0);
 
-      const baseBlur = Math.max(
+      const blur = Math.max(
         2,
         (width <= 600 ? 28 : 48) * (textureWidth / width),
       );
-      const blurred = blurCanvas(scene.canvas, baseBlur);
+      const blurred = blurCanvas(edge.canvas, blur);
       if (!blurred) return;
 
       if (element.width !== textureWidth) element.width = textureWidth;
       if (element.height !== textureHeight) element.height = textureHeight;
       context.clearRect(0, 0, textureWidth, textureHeight);
       context.drawImage(blurred, 0, 0);
+      addEdgeGradient(
+        context,
+        textureWidth,
+        textureHeight,
+        x,
+        y,
+        x + drawnWidth,
+        y + drawnHeight,
+        Math.max(1, overlayFade * (textureWidth / width)),
+      );
     }
 
     function update() {
