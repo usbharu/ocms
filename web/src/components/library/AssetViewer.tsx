@@ -199,9 +199,11 @@ export function AssetViewer({
       }}
     >
       <header className="viewer-header">
-        <div>
-          <h2>{asset.filename}</h2>
-          <p>{asset.series_kind ? 'シリーズ' : asset.mime_type}</p>
+        <div className="viewer-heading">
+          <div className="viewer-heading-text">
+            <h2>{asset.filename}</h2>
+            <p>{asset.series_kind ? 'シリーズ' : asset.mime_type}</p>
+          </div>
         </div>
         <FavoriteButton
           asset={asset}
@@ -456,7 +458,9 @@ export function AssetViewer({
           </a>
         )}
         <p className="viewer-hint">
-          左右にスワイプで移動{visual ? ' · 拡大後はドラッグで移動' : ''}
+          <span>
+            左右にスワイプで移動{visual ? ' · 拡大後はドラッグで移動' : ''}
+          </span>
         </p>
       </footer>
     </dialog>
