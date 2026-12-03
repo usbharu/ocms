@@ -144,17 +144,114 @@ export function AmbientBackdrop({ url }: { url: string }) {
         );
 
       // Blur the composite, not each strip, so the seams between the extended
-      // edges disappear. Browsers without canvas filters keep the smooth
-      // edge-extended texture as a fallback.
+      // edges disappear. The scene is padded with its own edges first so the
+      // blur does not fade the backdrop near the viewer frame.
+      const blur = Math.max(2, Math.max(textureWidth, textureHeight) / 36);
+      const padding = Math.ceil(blur * 3);
+      const padded = document.createElement('canvas');
+      padded.width = textureWidth + padding * 2;
+      padded.height = textureHeight + padding * 2;
+      const paddedContext = padded.getContext('2d');
+      if (!paddedContext) return;
+      paddedContext.drawImage(element, padding, padding);
+      paddedContext.drawImage(
+        element,
+        0,
+        0,
+        textureWidth,
+        1,
+        padding,
+        0,
+        textureWidth,
+        padding,
+      );
+      paddedContext.drawImage(
+        element,
+        0,
+        textureHeight - 1,
+        textureWidth,
+        1,
+        padding,
+        padding + textureHeight,
+        textureWidth,
+        padding,
+      );
+      paddedContext.drawImage(
+        element,
+        0,
+        0,
+        1,
+        textureHeight,
+        0,
+        padding,
+        padding,
+        textureHeight,
+      );
+      paddedContext.drawImage(
+        element,
+        textureWidth - 1,
+        0,
+        1,
+        textureHeight,
+        padding + textureWidth,
+        padding,
+        padding,
+        textureHeight,
+      );
+      paddedContext.drawImage(element, 0, 0, 1, 1, 0, 0, padding, padding);
+      paddedContext.drawImage(
+        element,
+        textureWidth - 1,
+        0,
+        1,
+        1,
+        padding + textureWidth,
+        0,
+        padding,
+        padding,
+      );
+      paddedContext.drawImage(
+        element,
+        0,
+        textureHeight - 1,
+        1,
+        1,
+        0,
+        padding + textureHeight,
+        padding,
+        padding,
+      );
+      paddedContext.drawImage(
+        element,
+        textureWidth - 1,
+        textureHeight - 1,
+        1,
+        1,
+        padding + textureWidth,
+        padding + textureHeight,
+        padding,
+        padding,
+      );
+
       const blurred = document.createElement('canvas');
-      blurred.width = textureWidth;
-      blurred.height = textureHeight;
+      blurred.width = padded.width;
+      blurred.height = padded.height;
       const blurContext = blurred.getContext('2d');
       if (!blurContext) return;
-      blurContext.filter = `blur(${Math.max(2, Math.max(textureWidth, textureHeight) / 36)}px)`;
-      blurContext.drawImage(element, 0, 0);
+      blurContext.filter = `blur(${blur}px)`;
+      blurContext.drawImage(padded, 0, 0);
       context.clearRect(0, 0, textureWidth, textureHeight);
-      context.drawImage(blurred, 0, 0);
+      context.drawImage(
+        blurred,
+        padding,
+        padding,
+        textureWidth,
+        textureHeight,
+        0,
+        0,
+        textureWidth,
+        textureHeight,
+      );
     }
 
     function update() {
