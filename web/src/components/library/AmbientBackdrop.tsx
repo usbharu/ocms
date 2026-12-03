@@ -12,9 +12,11 @@ export function AmbientBackdrop({ url }: { url: string }) {
 
   useEffect(() => {
     const element = canvas.current;
-    const parent = element?.parentElement;
+    const layer = element?.parentElement;
+    const anchor = layer?.parentElement;
+    const viewer = element?.closest<HTMLElement>('.asset-viewer') ?? anchor;
     const context = element?.getContext('2d');
-    if (!element || !parent || !context) return;
+    if (!element || !anchor || !viewer || !context) return;
 
     let image: HTMLImageElement | null = null;
     let frame = 0;
@@ -22,10 +24,13 @@ export function AmbientBackdrop({ url }: { url: string }) {
     context.clearRect(0, 0, element.width, element.height);
 
     function render(source: HTMLImageElement) {
-      if (!element || !parent || !context) return;
-      const width = parent.clientWidth;
-      const height = parent.clientHeight;
-      if (width < 1 || height < 1) return;
+      if (!element || !anchor || !viewer || !context) return;
+      const viewerRect = viewer.getBoundingClientRect();
+      const areaRect = anchor.getBoundingClientRect();
+      const width = viewerRect.width;
+      const height = viewerRect.height;
+      if (width < 1 || height < 1 || areaRect.width < 1 || areaRect.height < 1)
+        return;
       const scale = Math.min(1, maxTextureSide / Math.max(width, height));
       const textureWidth = Math.max(1, Math.round(width * scale));
       const textureHeight = Math.max(1, Math.round(height * scale));
@@ -35,14 +40,18 @@ export function AmbientBackdrop({ url }: { url: string }) {
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
 
+      const areaX = ((areaRect.left - viewerRect.left) / width) * textureWidth;
+      const areaY = ((areaRect.top - viewerRect.top) / height) * textureHeight;
+      const areaWidth = (areaRect.width / width) * textureWidth;
+      const areaHeight = (areaRect.height / height) * textureHeight;
       const imageAspect = source.naturalWidth / source.naturalHeight;
-      const areaAspect = textureWidth / textureHeight;
+      const areaAspect = areaWidth / areaHeight;
       const drawnWidth =
-        imageAspect > areaAspect ? textureWidth : textureHeight * imageAspect;
+        imageAspect > areaAspect ? areaWidth : areaHeight * imageAspect;
       const drawnHeight =
-        imageAspect > areaAspect ? textureWidth / imageAspect : textureHeight;
-      const x = (textureWidth - drawnWidth) / 2;
-      const y = (textureHeight - drawnHeight) / 2;
+        imageAspect > areaAspect ? areaWidth / imageAspect : areaHeight;
+      const x = areaX + (areaWidth - drawnWidth) / 2;
+      const y = areaY + (areaHeight - drawnHeight) / 2;
       context.drawImage(source, x, y, drawnWidth, drawnHeight);
 
       const sampleX = Math.min(edgeSample, source.naturalWidth);
@@ -157,7 +166,8 @@ export function AmbientBackdrop({ url }: { url: string }) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(update);
     });
-    observer.observe(parent);
+    observer.observe(anchor);
+    if (viewer !== anchor) observer.observe(viewer);
 
     const pending = new Image();
     pending.decoding = 'async';

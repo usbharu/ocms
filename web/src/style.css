@@ -1045,13 +1045,15 @@ summary .count {
   outline-offset: -2px;
 }
 .viewer-header {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 16px;
   padding: max(12px, env(safe-area-inset-top))
     max(16px, env(safe-area-inset-right)) 12px
     max(16px, env(safe-area-inset-left));
-  background: #191e1b;
+  background: #101311cc;
 }
 .viewer-header > div {
   flex: 1;
@@ -1084,7 +1086,7 @@ summary .count {
   user-select: none;
 }
 .viewer-ambient-layer {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
@@ -1096,7 +1098,6 @@ summary .count {
 }
 .viewer-content {
   position: relative;
-  z-index: 1;
   width: 100%;
   height: 100%;
   display: flex;
@@ -1144,13 +1145,14 @@ summary .count {
   width: 100%;
 }
 .viewer-footer {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   padding: 8px 16px max(8px, env(safe-area-inset-bottom));
-  background: #191e1b;
+  background: #101311cc;
   z-index: 1;
 }
 .viewer-navigation,
@@ -1174,7 +1176,7 @@ summary .count {
 .viewer-hint {
   width: 100%;
   text-align: center;
-  color: #aab7af;
+  color: #c1cdc5;
   font-size: 11px;
 }
 .pdf-viewer {
@@ -1200,7 +1202,7 @@ summary .count {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #191e1b;
+  background: #101311cc;
   border-radius: 6px;
   margin: 8px;
   font-size: 12px;

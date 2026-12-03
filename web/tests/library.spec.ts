@@ -1094,6 +1094,7 @@ test('ambient backdrop fills image margins and remembers its toggle', async ({
   await expect
     .poll(() => ambient.evaluate((node) => node.width))
     .toBeGreaterThan(1);
+  expect(await ambient.boundingBox()).toEqual(await viewer.boundingBox());
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(ambient).toHaveCount(0);
