@@ -16,11 +16,13 @@ export default function PDFViewer({
   initialPage,
   zoom,
   offset,
+  onPageChange,
 }: {
   url: string;
   initialPage: number;
   zoom: number;
   offset: { x: number; y: number };
+  onPageChange?: (page: number) => void;
 }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(initialPage);
@@ -29,6 +31,10 @@ export default function PDFViewer({
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 1, height: 1 });
+
+  useEffect(() => {
+    onPageChange?.(page);
+  }, [page, onPageChange]);
 
   useEffect(() => {
     const task = getDocument({

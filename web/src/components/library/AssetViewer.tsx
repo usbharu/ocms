@@ -6,6 +6,17 @@ import { PageNavigation } from './PageNavigation';
 
 const PDFViewer = lazy(() => import('./PDFViewer'));
 
+const ambientStorageKey = 'ocms.viewer.ambient';
+
+function savedAmbient(): boolean {
+  try {
+    return localStorage.getItem(ambientStorageKey) !== 'off';
+  } catch {
+    // Storage may be disabled; keep the ambient backdrop available.
+    return true;
+  }
+}
+
 export type AssetViewerProps = {
   asset: Asset;
   hasPrevious: boolean;
@@ -44,15 +55,24 @@ export function AssetViewer({
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [error, setError] = useState('');
+  const [ambient, setAmbient] = useState(savedAmbient);
+  const [pdfPage, setPdfPage] = useState(asset.page_number ?? 1);
   const [media, setMedia] = useState<{
     id: string;
     rendition?: Rendition;
   } | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef({ x: 0, y: 0, distance: 0, zoom: 1, multiple: false });
-  const visual =
-    asset.mime_type.startsWith('image/') ||
-    asset.mime_type === 'application/pdf';
+  const isImage = asset.mime_type.startsWith('image/');
+  const isPDF = asset.mime_type === 'application/pdf';
+  const visual = isImage || isPDF;
+  const ambientURL = ambient
+    ? isImage
+      ? `/api/v1/assets/${asset.asset_id}/preview`
+      : isPDF
+        ? `/api/v1/assets/${asset.asset_id}/preview?thumbnail=1&page=${pdfPage}`
+        : undefined
+    : undefined;
   const contentURL = `/api/v1/assets/${asset.asset_id}/content`;
   const mediaURL =
     media?.id === asset.asset_id && media.rendition
@@ -84,6 +104,19 @@ export function AssetViewer({
     setError('');
     pointers.current.clear();
   }, [asset.asset_id]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The ambient page resets with the asset identity.
+  useEffect(() => {
+    setPdfPage(asset.page_number ?? 1);
+  }, [asset.asset_id, asset.page_number]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ambientStorageKey, ambient ? 'on' : 'off');
+    } catch {
+      // The toggle still works when storage is unavailable or full.
+    }
+  }, [ambient]);
 
   useEffect(() => {
     if (!/^(video|audio)\//.test(asset.mime_type)) return;
@@ -258,90 +291,100 @@ export function AssetViewer({
         ) : error ? (
           <p role="alert">{error} 下のリンクから元ファイルを開けます。</p>
         ) : (
-          <div
-            className="viewer-content"
-            style={
-              asset.mime_type.startsWith('image/') && !pagination
-                ? {
-                    transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-                  }
-                : undefined
-            }
-          >
-            {asset.mime_type.startsWith('image/') ? (
-              pagination ? (
-                <div className="pdf-viewer">
-                  <div className="pdf-page">
-                    <img
-                      className="viewer-page-image"
-                      key={contentURL}
-                      src={contentURL}
-                      alt={asset.filename}
-                      draggable={false}
-                      style={{
-                        transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-                      }}
-                      onError={() => setError('画像を表示できません。')}
-                    />
-                  </div>
-                  <PageNavigation {...pagination} label="シリーズ" />
-                </div>
-              ) : (
-                <img
-                  key={contentURL}
-                  src={contentURL}
-                  alt={asset.filename}
-                  draggable={false}
-                  onError={() => setError('画像を表示できません。')}
-                />
-              )
-            ) : asset.mime_type === 'application/pdf' ? (
-              <Suspense fallback={<p role="status">PDFを読み込み中…</p>}>
-                <PDFViewer
-                  key={asset.asset_id}
-                  url={contentURL}
-                  initialPage={asset.page_number ?? 1}
-                  zoom={zoom}
-                  offset={offset}
-                />
-              </Suspense>
-            ) : /^(video|audio)\//.test(asset.mime_type) &&
-              media?.id !== asset.asset_id ? (
-              <p role="status">プレイヤーを読み込み中…</p>
-            ) : asset.mime_type.startsWith('video/') ? (
-              // biome-ignore lint/a11y/useMediaCaption: Uploaded media has no caption rendition contract.
-              <video
-                key={mediaURL}
-                controls
-                autoPlay={continuous}
-                onEnded={() => {
-                  if (autoAdvance) onNavigate(1);
-                }}
-                playsInline
-                preload="metadata"
-                src={`${mediaURL}${asset.start_ms !== undefined ? `#t=${asset.start_ms / 1000}` : ''}`}
-                onError={() => setError('動画を再生できません。')}
+          <>
+            {ambientURL && (
+              <div
+                className="viewer-ambient"
+                aria-hidden="true"
+                style={{ backgroundImage: `url("${ambientURL}")` }}
               />
-            ) : asset.mime_type.startsWith('audio/') ? (
-              <div className="viewer-audio">
-                <span aria-hidden="true">♫</span>
-                {/* biome-ignore lint/a11y/useMediaCaption: Uploaded media has no caption rendition contract. */}
-                <audio
+            )}
+            <div
+              className="viewer-content"
+              style={
+                isImage && !pagination
+                  ? {
+                      transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
+                    }
+                  : undefined
+              }
+            >
+              {isImage ? (
+                pagination ? (
+                  <div className="pdf-viewer">
+                    <div className="pdf-page">
+                      <img
+                        className="viewer-page-image"
+                        key={contentURL}
+                        src={contentURL}
+                        alt={asset.filename}
+                        draggable={false}
+                        style={{
+                          transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
+                        }}
+                        onError={() => setError('画像を表示できません。')}
+                      />
+                    </div>
+                    <PageNavigation {...pagination} label="シリーズ" />
+                  </div>
+                ) : (
+                  <img
+                    key={contentURL}
+                    src={contentURL}
+                    alt={asset.filename}
+                    draggable={false}
+                    onError={() => setError('画像を表示できません。')}
+                  />
+                )
+              ) : isPDF ? (
+                <Suspense fallback={<p role="status">PDFを読み込み中…</p>}>
+                  <PDFViewer
+                    key={asset.asset_id}
+                    url={contentURL}
+                    initialPage={asset.page_number ?? 1}
+                    zoom={zoom}
+                    offset={offset}
+                    onPageChange={setPdfPage}
+                  />
+                </Suspense>
+              ) : /^(video|audio)\//.test(asset.mime_type) &&
+                media?.id !== asset.asset_id ? (
+                <p role="status">プレイヤーを読み込み中…</p>
+              ) : asset.mime_type.startsWith('video/') ? (
+                // biome-ignore lint/a11y/useMediaCaption: Uploaded media has no caption rendition contract.
+                <video
                   key={mediaURL}
                   controls
                   autoPlay={continuous}
                   onEnded={() => {
                     if (autoAdvance) onNavigate(1);
                   }}
+                  playsInline
                   preload="metadata"
                   src={`${mediaURL}${asset.start_ms !== undefined ? `#t=${asset.start_ms / 1000}` : ''}`}
-                  onError={() => setError('音声を再生できません。')}
+                  onError={() => setError('動画を再生できません。')}
                 />
-              </div>
-            ) : (
-              <p>この形式はプレビューに対応していません。</p>
-            )}
-          </div>
+              ) : asset.mime_type.startsWith('audio/') ? (
+                <div className="viewer-audio">
+                  <span aria-hidden="true">♫</span>
+                  {/* biome-ignore lint/a11y/useMediaCaption: Uploaded media has no caption rendition contract. */}
+                  <audio
+                    key={mediaURL}
+                    controls
+                    autoPlay={continuous}
+                    onEnded={() => {
+                      if (autoAdvance) onNavigate(1);
+                    }}
+                    preload="metadata"
+                    src={`${mediaURL}${asset.start_ms !== undefined ? `#t=${asset.start_ms / 1000}` : ''}`}
+                    onError={() => setError('音声を再生できません。')}
+                  />
+                </div>
+              ) : (
+                <p>この形式はプレビューに対応していません。</p>
+              )}
+            </div>
+          </>
         )}
       </div>
       <footer className="viewer-footer">
@@ -392,6 +435,19 @@ export function AssetViewer({
               onClick={() => changeZoom(zoom + 0.25)}
             >
               ＋
+            </Button>
+          </div>
+        )}
+        {visual && (
+          <div className="viewer-options">
+            <Button
+              variant="ghost"
+              aria-label="アンビエントモード"
+              aria-pressed={ambient}
+              title="余白をぼかした背景で埋める"
+              onClick={() => setAmbient((value) => !value)}
+            >
+              アンビエント
             </Button>
           </div>
         )}

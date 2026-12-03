@@ -1083,7 +1083,18 @@ summary .count {
   touch-action: none;
   user-select: none;
 }
+.viewer-ambient {
+  position: absolute;
+  inset: -64px;
+  z-index: 0;
+  pointer-events: none;
+  background-position: center;
+  background-size: cover;
+  filter: blur(48px) saturate(1.1) brightness(0.55);
+}
 .viewer-content {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: flex;
@@ -1136,10 +1147,16 @@ summary .count {
   z-index: 1;
 }
 .viewer-navigation,
-.viewer-zoom {
+.viewer-zoom,
+.viewer-options {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+.viewer-footer .ui-button[aria-pressed="true"] {
+  color: #9cddb2;
+  border-color: #9cddb2;
+  background: #ffffff1a;
 }
 /* biome-ignore lint/style/noDescendingSpecificity: Viewer footer links are not rendition links. */
 .viewer-footer a {
@@ -1185,6 +1202,10 @@ summary .count {
   .viewer-header {
     padding-left: 10px;
     padding-right: 10px;
+  }
+  .viewer-ambient {
+    inset: -40px;
+    filter: blur(28px) saturate(1.1) brightness(0.55);
   }
   .viewer-footer {
     justify-content: center;
