@@ -1218,6 +1218,15 @@ summary .count {
 }
 .pdf-message {
   position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  max-width: min(90%, 480px);
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #101311cc;
+  text-align: center;
+  transform: translate(-50%, -50%);
 }
 .pdf-navigation {
   display: flex;

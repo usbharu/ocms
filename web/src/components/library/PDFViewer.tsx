@@ -135,7 +135,9 @@ export default function PDFViewer({
           </p>
         )}
         {error ? (
-          <p role="alert">{error} 元ファイルを開いて確認してください。</p>
+          <p className="pdf-message" role="alert">
+            {error} 元ファイルを開いて確認してください。
+          </p>
         ) : (
           <canvas
             ref={canvas}

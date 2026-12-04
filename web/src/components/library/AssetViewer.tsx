@@ -445,7 +445,7 @@ export function AssetViewer({
               variant="ghost"
               aria-label="アンビエントモード"
               aria-pressed={ambient}
-              title="余白をぼかした背景で埋める"
+              title="画像の色で余白をグラデーション表示する"
               onClick={() => setAmbient((value) => !value)}
             >
               アンビエント
