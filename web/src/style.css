@@ -1045,17 +1045,26 @@ summary .count {
   outline-offset: -2px;
 }
 .viewer-header {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 16px;
   padding: max(12px, env(safe-area-inset-top))
     max(16px, env(safe-area-inset-right)) 12px
     max(16px, env(safe-area-inset-left));
-  background: #191e1b;
+  background: transparent;
 }
 .viewer-header > div {
   flex: 1;
   min-width: 0;
+}
+.viewer-heading-text {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #101311cc;
 }
 .viewer-header h2 {
   overflow: hidden;
@@ -1071,6 +1080,7 @@ summary .count {
 /* biome-ignore lint/style/noDescendingSpecificity: Viewer header buttons set font size; the hover rule only sets background. */
 .viewer-header .ui-button {
   font-size: 26px;
+  background: #101311cc;
 }
 .viewer-stage {
   flex: 1;
@@ -1083,12 +1093,29 @@ summary .count {
   touch-action: none;
   user-select: none;
 }
+.viewer-ambient-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.viewer-ambient {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .viewer-content {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.viewer-page-image,
+.pdf-canvas {
+  position: relative;
+  z-index: 1;
 }
 /* biome-ignore lint/style/noDescendingSpecificity: Viewer media is separate from library thumbnails. */
 .viewer-content > img,
@@ -1126,32 +1153,52 @@ summary .count {
   width: 100%;
 }
 .viewer-footer {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   padding: 8px 16px max(8px, env(safe-area-inset-bottom));
-  background: #191e1b;
+  background: transparent;
   z-index: 1;
 }
 .viewer-navigation,
-.viewer-zoom {
+.viewer-zoom,
+.viewer-options {
   display: flex;
   align-items: center;
   gap: 4px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #101311cc;
+}
+.viewer-footer .ui-button[aria-pressed="true"] {
+  color: #9cddb2;
+  border-color: #9cddb2;
+  background: #ffffff1a;
 }
 /* biome-ignore lint/style/noDescendingSpecificity: Viewer footer links are not rendition links. */
 .viewer-footer a {
   color: #b4dec2;
   font-size: 12px;
   padding: 10px;
+  border-radius: 8px;
+  background: #101311cc;
 }
 .viewer-hint {
   width: 100%;
+  margin-top: 2px;
   text-align: center;
-  color: #aab7af;
+  color: #c1cdc5;
   font-size: 11px;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: Hint spans are scoped to the viewer. */
+.viewer-hint span {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #101311cc;
 }
 .pdf-viewer {
   width: 100%;
@@ -1171,12 +1218,21 @@ summary .count {
 }
 .pdf-message {
   position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  max-width: min(90%, 480px);
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #101311cc;
+  text-align: center;
+  transform: translate(-50%, -50%);
 }
 .pdf-navigation {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #191e1b;
+  background: #101311cc;
   border-radius: 6px;
   margin: 8px;
   font-size: 12px;
@@ -1217,7 +1273,11 @@ summary .count {
   flex-shrink: 0;
 }
 .viewer-error {
-  width: 100%;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #101311cc;
   text-align: center;
   color: #ffb9ad;
   font-size: 13px;

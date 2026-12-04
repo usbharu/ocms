@@ -1077,12 +1077,63 @@ test('image zoom pans without changing files; reset restores swipe and focus sta
     await page.screenshot({ path: '../docs/library-viewer-mobile.png' });
 });
 
+test('ambient backdrop fills image margins and remembers its toggle', async ({
+  page,
+}) => {
+  await page
+    .getByRole('button', { name: fixtures[0].filename, exact: true })
+    .dblclick();
+  const viewer = page.getByRole('dialog', { name: 'ファイル閲覧' });
+  const toggle = viewer.getByRole('button', { name: 'アンビエントモード' });
+  const ambient = viewer.locator('canvas.viewer-ambient');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(ambient).toHaveAttribute(
+    'data-src',
+    '/api/v1/assets/image/preview',
+  );
+  await expect
+    .poll(() => ambient.evaluate((node) => node.width))
+    .toBeGreaterThan(1);
+  expect(await ambient.boundingBox()).toEqual(await viewer.boundingBox());
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(ambient).toHaveCount(0);
+  await viewer.getByRole('button', { name: '閲覧を閉じる' }).click();
+  await page
+    .getByRole('button', { name: fixtures[0].filename, exact: true })
+    .dblclick();
+  const reopened = page.getByRole('dialog', { name: 'ファイル閲覧' });
+  await expect(
+    reopened.getByRole('button', { name: 'アンビエントモード' }),
+  ).toHaveAttribute('aria-pressed', 'false');
+  await expect(reopened.locator('.viewer-ambient')).toHaveCount(0);
+});
+
+test('ambient backdrop is limited to images and PDFs', async ({ page }) => {
+  await page
+    .getByRole('button', { name: fixtures[1].filename, exact: true })
+    .dblclick();
+  const viewer = page.getByRole('dialog', { name: 'ファイル閲覧' });
+  await expect(
+    viewer.getByRole('button', { name: 'アンビエントモード' }),
+  ).toHaveCount(0);
+  await expect(viewer.locator('.viewer-ambient')).toHaveCount(0);
+});
+
 test('PDF renders real pages under the BFF CSP, zooms and navigates files', async ({
   page,
 }) => {
   await page.route('**/api/v1/assets/pdf/content', (route) =>
     route.fulfill({ contentType: 'application/pdf', body: viewerPDF() }),
   );
+  await page.route('**/api/v1/assets/pdf/preview?*', (route) => {
+    const pageNumber =
+      new URL(route.request().url()).searchParams.get('page') ?? '1';
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#ffffff"/><text x="40" y="80" font-size="48" fill="#2f7d4d">Page ${pageNumber}</text><rect x="40" y="140" width="520" height="600" fill="#3f8f5b"/></svg>`,
+    });
+  });
   await page.route('http://127.0.0.1:4173/', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -1104,6 +1155,10 @@ test('PDF renders real pages under the BFF CSP, zooms and navigates files', asyn
   await expect(
     viewer.getByRole('img', { name: 'PDF 2ページ目' }),
   ).toBeVisible();
+  await expect(viewer.locator('.viewer-ambient')).toHaveAttribute(
+    'data-src',
+    /page=2/,
+  );
   await expect(
     viewer.getByRole('navigation', { name: 'PDFページ操作' }),
   ).toContainText('2 / 2 ページ');
@@ -1114,6 +1169,10 @@ test('PDF renders real pages under the BFF CSP, zooms and navigates files', asyn
   await expect(
     viewer.getByRole('img', { name: 'PDF 1ページ目' }),
   ).toBeVisible();
+  await expect(viewer.locator('.viewer-ambient')).toHaveAttribute(
+    'data-src',
+    /page=1/,
+  );
   await viewer.getByRole('button', { name: '拡大', exact: true }).click();
   await expect(viewer.getByRole('img')).toHaveAttribute(
     'style',
@@ -1124,7 +1183,7 @@ test('PDF renders real pages under the BFF CSP, zooms and navigates files', asyn
   ).toBeInViewport();
   expect(
     await viewer
-      .locator('canvas')
+      .locator('.pdf-canvas')
       .evaluate(
         (canvas: HTMLCanvasElement) =>
           canvas.getContext('2d')?.getImageData(100, 100, 1, 1).data[3],
