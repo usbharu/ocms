@@ -48,7 +48,7 @@
     "@vitest/browser-playwright": "5.1.2",
     "husky": "9.1.7",
     "lint-staged": "17.7.0",
-    "msw": "3.0.9",
+    "msw": "3.0.10",
     "msw-storybook-addon": "3.0.3",
     "storybook": "11.0.3",
     "tailwindcss": "4.3.5",
