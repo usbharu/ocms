@@ -209,10 +209,14 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         normalize = migrations / '017_normalize_tags.up.sql'
         stash016 = temp / '016-stash'
         stash017 = temp / '017-stash'
+        stash018 = temp / '018-stash'
         stash016.mkdir()
         stash017.mkdir()
+        stash018.mkdir()
         shutil.move(str(merge), stash016 / merge.name)
         shutil.move(str(normalize), stash017 / normalize.name)
+        icons = migrations / '018_character_icons.up.sql'
+        shutil.move(str(icons), stash018 / icons.name)
         run('up')
         p1, p2 = ('11111111-1111-4111-8111-111111111111',
                   '22222222-2222-4222-8222-222222222222')
@@ -311,6 +315,13 @@ INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_rev
         assert sql(f"SELECT characters::text FROM catalog.wd14_character_results WHERE blob_id='{b3}'") == '{long_hair,solo}'
         assert sql(f"SELECT wd14_tagged::text||':'||wd14_characters_tagged::text FROM catalog.assets WHERE id='{a5}'") == 'true:true'
         check('017 normalizes tags, characters and cached inference without reprocessing')
+
+        shutil.move(str(stash018 / icons.name), icons)
+        run('up')
+        assert sql("SELECT to_regclass('catalog.character_icons') IS NOT NULL") == 't'
+        assert sql("SELECT count(*) FROM catalog.character_icons") == '0'
+        sql("INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type) VALUES(gen_random_uuid(),gen_random_uuid(),'character.icon')")
+        check('018 adds shared character icons and the on-demand face job type')
 
         # Use the real Compose dependency graph on a separate empty database.
         # No port mappings or existing development containers are involved.

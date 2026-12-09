@@ -1,9 +1,14 @@
 import { expect, test } from '@playwright/test';
+import type { Core } from 'cytoscape';
 
 const characters = [
-  { name: 'character_a', asset_count: 20 },
+  { name: 'character_a', asset_count: 20, icon_asset_id: 'icon-a' },
   { name: 'character_b', asset_count: 8 },
 ];
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4X2UDAAQxAbbux2PpAAAAAElFTkSuQmCC',
+  'base64',
+);
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/auth/config', (r) =>
@@ -13,6 +18,15 @@ test.beforeEach(async ({ page }) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/me'))
       return route.fulfill({ json: { principal_id: 'demo' } });
+    if (url.pathname.endsWith('/preview'))
+      return route.fulfill({ body: png, contentType: 'image/png' });
+    if (url.pathname.endsWith('/characters/icon'))
+      return route.fulfill({
+        json:
+          url.searchParams.get('name') === 'character_a'
+            ? { icon_asset_id: 'icon-a' }
+            : {},
+      });
     if (url.pathname.endsWith('/characters')) {
       const matching = characters.filter((c) =>
         c.name.includes(url.searchParams.get('q') || ''),
@@ -52,6 +66,12 @@ test('character cloud, list, search and graph open an independent exact filter',
   await expect(cloud.getByRole('button')).toHaveCount(2);
   await page.getByRole('button', { name: '一覧', exact: true }).click();
   await expect(page.locator('.tag-list li')).toHaveCount(2);
+  await expect(page.locator('.tag-list .character-icon img')).toHaveCount(1);
+  await expect(page.locator('.tag-list .character-icon img')).toHaveAttribute(
+    'src',
+    '/api/v1/assets/icon-a/preview?face=1',
+  );
+  await expect(page.getByText('C', { exact: true })).toBeVisible();
   await page
     .getByRole('searchbox', { name: 'キャラクターを検索' })
     .fill('missing');
@@ -66,6 +86,19 @@ test('character cloud, list, search and graph open an independent exact filter',
     name: 'キャラクターの関係グラフ：2キャラクター、1本の線',
   });
   await expect(graph).toHaveAttribute('aria-busy', 'false');
+  const nodeIcons = await graph.evaluate((element) => {
+    const cy = (element as HTMLElement & { _cyreg: { cy: Core } })._cyreg.cy;
+    return cy
+      .nodes()
+      .map((node) => node.data('icon'))
+      .filter(Boolean);
+  });
+  expect(nodeIcons).toEqual(['/api/v1/assets/icon-a/preview?face=1']);
+  const backgrounds = await graph.evaluate((element) => {
+    const cy = (element as HTMLElement & { _cyreg: { cy: Core } })._cyreg.cy;
+    return cy.nodes().map((node) => String(node.style('background-image')));
+  });
+  expect(backgrounds.some((value) => value.includes('icon-a'))).toBe(true);
   await page
     .getByRole('combobox', { name: 'キャラクターを選択' })
     .selectOption('character_a');
@@ -85,6 +118,9 @@ test('character cloud, list, search and graph open an independent exact filter',
   await expect(
     page.getByRole('heading', { name: 'キャラクター：character_a' }),
   ).toBeVisible();
+  await expect(
+    page.locator('.result-heading .character-icon img'),
+  ).toHaveAttribute('src', '/api/v1/assets/icon-a/preview?face=1');
   await page.getByRole('button', { name: '検索を解除' }).click();
   await expect(
     page.getByRole('heading', { name: 'すべてのファイル' }),

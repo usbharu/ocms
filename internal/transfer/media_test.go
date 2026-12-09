@@ -95,27 +95,80 @@ func TestPreviewRequiresAuthorizedRenditionLookup(t *testing.T) {
 	}
 }
 
+func TestFacePreviewRequestsMissingCropOncePerBlob(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mime     string
+		expected int
+	}{
+		{"image", "image/png", 1},
+		{"non-image", "application/pdf", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requested := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/internal/assets/asset-id/renditions":
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"asset":      map[string]string{"asset_id": "asset-id", "blob_id": "blob-id", "mime_type": tc.mime},
+						"renditions": []any{},
+					})
+				case "/internal/blobs/blob-id/character-icon":
+					if r.Method != "POST" {
+						t.Error("unexpected method")
+					}
+					requested++
+					w.WriteHeader(204)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer upstream.Close()
+			t.Setenv("MEDIA_URL", upstream.URL)
+			req := httptest.NewRequest("GET", "/api/v1/assets/asset-id/preview?face=1", nil)
+			req.SetPathValue("id", "asset-id")
+			req.Header.Set("X-Principal", "reader")
+			response := httptest.NewRecorder()
+			(&Service{}).preview(response, req)
+			if response.Code != 404 {
+				t.Fatalf("unexpected status %d", response.Code)
+			}
+			if requested != tc.expected {
+				t.Fatalf("face jobs requested=%d want=%d", requested, tc.expected)
+			}
+		})
+	}
+}
+
 func TestPreviewSelectionPrefersDisplayAndFallsBack(t *testing.T) {
 	items := []contracts.Rendition{
 		{Profile: "pdf.page-2-v1", MIME: "image/png"},
 		{Profile: "pdf.display-2-v1", MIME: "image/webp"},
 		{Profile: "pdf.page-1-v1", MIME: "image/png"},
 	}
-	if got := selectPreview(items, "2", true); got == nil || got.Profile != "pdf.display-2-v1" {
+	if got := selectPreview(items, "2", true, false); got == nil || got.Profile != "pdf.display-2-v1" {
 		t.Fatal("display page not preferred")
 	}
-	if got := selectPreview(items, "2", false); got == nil || got.Profile != "pdf.page-2-v1" {
+	if got := selectPreview(items, "2", false, false); got == nil || got.Profile != "pdf.page-2-v1" {
 		t.Fatal("full preview changed")
 	}
-	if got := selectPreview(items[:1], "2", true); got == nil || got.Profile != "pdf.page-2-v1" {
+	if got := selectPreview(items[:1], "2", true, false); got == nil || got.Profile != "pdf.page-2-v1" {
 		t.Fatal("legacy preview not used")
 	}
-	if got := selectPreview(items, "3", true); got != nil {
+	if got := selectPreview(items, "3", true, false); got != nil {
 		t.Fatal("wrong PDF page selected")
 	}
 	images := []contracts.Rendition{{Profile: "thumbnail-v1"}, {Profile: "thumbnail.display-v1"}}
-	if got := selectPreview(images, "", false); got == nil || got.Profile != "thumbnail.display-v1" {
+	if got := selectPreview(images, "", false, false); got == nil || got.Profile != "thumbnail.display-v1" {
 		t.Fatal("display image not preferred")
+	}
+	faces := []contracts.Rendition{{Profile: "thumbnail.display-v1"}, {Profile: "character.icon-v1"}}
+	if got := selectPreview(faces, "", false, true); got == nil || got.Profile != "character.icon-v1" {
+		t.Fatal("face icon not preferred")
+	}
+	if got := selectPreview(images, "", false, true); got == nil || got.Profile != "thumbnail.display-v1" {
+		t.Fatal("face icon fallback changed")
 	}
 	t.Setenv("MEDIA_MAX_PDF_PAGES", "70")
 	if !validPDFDisplayProfile("pdf.display-70-v1") || validPDFDisplayProfile("pdf.display-71-v1") || validPDFDisplayProfile("pdf.display-../-v1") {

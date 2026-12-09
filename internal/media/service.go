@@ -39,6 +39,7 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/assets/{id}/jobs", s.assetJobs)
 	m.HandleFunc("GET /api/v1/assets/{id}/renditions", s.renditions)
 	m.HandleFunc("GET /internal/assets/{id}/renditions", s.renditionsForTransfer)
+	m.HandleFunc("POST /internal/blobs/{id}/character-icon", s.requestCharacterIcon)
 	m.HandleFunc("POST /api/v1/assets/{id}/renditions", s.enqueue)
 	return platform.Internal(m)
 }
@@ -265,6 +266,8 @@ func (s *Service) tick(ctx context.Context) error {
 		err = s.process(jobCtx, j)
 	} else if j.Type == "tags.generate" {
 		err = s.tag(jobCtx, j)
+	} else if j.Type == "character.icon" {
+		err = s.characterIcon(jobCtx, j)
 	} else {
 		err = s.embed(jobCtx, j)
 	}

@@ -222,7 +222,9 @@ export function AssetDetails({
                     ? 'プレビュー・文字抽出'
                     : j.job_type === 'tags.generate'
                       ? '自動タグ付け'
-                      : '意味検索の索引'}
+                      : j.job_type === 'character.icon'
+                        ? '代表画像の顔クロップ'
+                        : '意味検索の索引'}
                 </span>
                 <Status value={j.status} />
               </div>

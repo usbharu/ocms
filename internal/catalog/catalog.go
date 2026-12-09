@@ -67,6 +67,7 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("POST /internal/uploads/{id}/complete", s.complete)
 	m.HandleFunc("GET /api/v1/tags", s.listTags)
 	m.HandleFunc("GET /api/v1/characters", s.listCharacters)
+	m.HandleFunc("GET /api/v1/characters/icon", s.characterIcon)
 	m.HandleFunc("PUT /api/v1/assets/{id}/favorite", s.favorite)
 	m.HandleFunc("DELETE /api/v1/assets/{id}/favorite", s.favorite)
 	m.HandleFunc("GET /api/v1/assets", s.list)

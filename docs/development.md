@@ -378,19 +378,24 @@ WorkerはFFprobe / FFmpeg、Poppler、Tesseract（`eng+jpn`）、Chromaprintを�
 
 意味検索は `google/embeddinggemma-2` のリビジョン `914f7f89142e33e77833254d9c9b90c3cef7303b`、768次元を維持します。ONNX版も同じ重み・プロンプト・正規化を使います。テキスト・画像・動画・音声の生成入力10件で、旧ベクトルとのコサイン類似度0.9999超・成分差0.002未満を検査します。この移行では既存ベクトルの再索引は不要です。検索側は引き続き、Runtimeが返す同じモデルID・リビジョンだけを検索対象にします。
 
-ONNXモデルは次の取得元とコミットへ固定しています。モデルはイメージに含めず、名前付き`models`ボリュームへキャッシュします。Embeddingのfp32重みだけで約2.93 GB、CL Tagger v2の重みだけで約2.2 GBあり、Whisperのキャッシュと合わせて数GBの空き領域が必要です。イメージの小型化と推論時の必要メモリは別に確認してください。
+ONNXモデルは次の取得元とコミットへ固定しています。モデルはイメージに含めず、名前付き`models`ボリュームへキャッシュします。Embeddingのfp32重みだけで約2.93 GB、CL Tagger v2の重みだけで約2.2 GB、アニメ顔検出の重みが約12MBあり、Whisperのキャッシュと合わせて数GBの空き領域が必要です。イメージの小型化と推論時の必要メモリは別に確認してください。
 
 | 用途 | 取得元 | 固定コミット |
 |---|---|---|
 | Embedding（全4モダリティ） | `onnx-community/embeddinggemma-2-ONNX` | `daa72c51243991dfcaf9f9137d2c573d8f7790c0` |
 | ASR | `onnx-community/whisper-tiny` | `ff4177021cc41f7db950912b73ea4fdf7d01d8e7` |
 | タグ・キャラクター | `cella110n/cl_tagger_v2`（`v2_00`） | `b57909b8e9c63f71e208a26473e7aabdf45ed6b6` |
+| アニメ顔検出 | `deepghs/anime_face_detection`（`face_detect_v1.4_n`） | `784dc4c0bb692351ddcdbe6131a050b17d3025d5` |
 
 精度はfloat32固定です。`INFERENCE_DTYPE=bfloat16`を設定済みの場合は`float32`へ変更してください。スレッド数は`INFERENCE_THREADS`（1〜32、既定4）で指定します。ONNXのCPU arenaとメモリパターン最適化を無効にし、glibcのarena数も制限します。推論後に不要なCPUメモリを返却して、入力サイズの違いによるメモリの蓄積を抑えます。
 
 画像・動画・PDFにはCL Tagger v2（`cella110n/cl_tagger_v2`、`v2_00`、リビジョン `b57909b8e9c63f71e208a26473e7aabdf45ed6b6`）による一般タグを自動追加します。キャラクターは一般タグとは独立したメタデータとして保存し、一般タグ・キャラクターとも閾値0.55で最大256件を採用します。CL Tagger v2が空白を含む名前を返すため、前後の空白を除いて内部の空白を`_`へ置換し、正規化後に同名となる候補は最大スコアの1件に統合します。WorkerとCatalogも同じ正規化を行うため、推論結果と手動入力の表記をそろえます。レーティングは4段階のうち最大スコアの段階を採用し、同点の場合は制限の強い段階を選びます。画像は1枚、動画は全体を等分した最大12フレーム、PDFは全ページを判定し、各タグの最大スコアで集約します。動画の短時間だけ現れる内容をすべて拾う保証はありません。[モデル仕様](https://huggingface.co/cella110n/cl_tagger_v2)に合わせ、透過部分を白背景へ合成したRGBを直接384×384へ双三次縮小し、mean=std=0.5で正規化します。推論はRuntime内のONNX Runtimeで実行し、モデルは既存の`models`ボリュームにキャッシュします。モデルはGatedでCL Tagger v2 Model License v1.0の対象です。モデルページでライセンスに同意したアカウントの`HF_TOKEN`をRuntimeへ渡し、公式リポジトリから取得してください。モデルをイメージへ同梱・再配布しません。内部のテーブル・列名は移行前との互換性のため`wd14_*`のままです。
 
 `tags.generate` Jobはメディア解析後に作成し、失敗時は通常のJobと同じ再試行・リース管理を使います。推論結果はBlob単位で再利用し、各Assetのタグ欄へ一度だけ追加します。手動タグは保持し、追加後は自動タグも編集・削除できます。手動タグを含む合計は512件までとし、自動追加時に上限を超える場合は既存タグを優先します。削除したタグはJob再試行や状態同期で復活しません。同一内容の再アップロードは既存Assetへ統合され、推論結果はそのAssetへ一度だけ反映します。別Assetの手動タグはコピーしません。タグは既存の一覧・全文検索で検索できます。音声はタグ付け対象外です。
+
+キャラクター代表画像は `catalog.character_icons` に全ユーザー共通で保存します。未選定・無効なキャラクターは、閲覧可能で未削除の画像Assetから、キャラクター数が1の画像を優先し、少ないキャラクター数、新しい追加日時、Asset IDの順で選びます。お気に入りは選定に使いません。有効な保存値は新しい候補で置き換えず、保存先の削除・キャラクター剥がれ・一体型シリーズの構成画像化のときだけ再選定します。保存値が閲覧できない利用者には、その利用者が閲覧できる候補を表示し、保存値は変更しません。`GET /api/v1/characters` の `icon_asset_id` と `GET /api/v1/characters/icon?name=...` で取得できます。
+
+代表画像の初回表示（`preview?face=1`）で `character.icon-v1` がなければ、TransferがMediaへ `character.icon` Jobを1回だけ依頼します。Workerは元画像の512pxフレームでRuntimeの `POST /faces` を呼び、アニメ顔検出モデルの最大面積の顔を中心に、顔領域の約2.6倍の正方形を、透過部分を白背景へ合成した256×256 WebPへ変換して保存します。顔なし・処理失敗時は生成せず、通常のプレビューへフォールバックします。代表画像として表示されたBlobだけが対象で、既存画像の一括処理は行いません。`character.icon` JobはAssetの処理状態の集約から除外し、Jobの最大4回の再試行とリースを使います。初回表示は通常のプレビューで、生成後の再読み込みで顔クロップへ切り替わります。顔検出は同一キャラクターの識別ではないため、複数キャラクターの画像では最大の顔が対象キャラクターと一致する保証はありません。
 
 コンテンツレーティングはCL Tagger v2のレーティングタグから `general`・`sensitive`・`questionable`・`explicit` を自動判定します。動画・PDFは判定したフレーム・ページのうち最も制限の強い段階を採用します。手動設定は右側の詳細パネルで行い、再処理でも保持します。リスト・グリッド・詳細グリッドではgeneral以外の判定済みファイルに「R-18」を表示します。判定前と音声は「未判定」です。検索条件の各段階と未判定を個別にオン・オフでき、すべてオフの場合は0件になります。既定はすべてオンです。
 
@@ -468,6 +473,14 @@ OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?
 
 マイグレーション017は、既存Assetのタグ・キャラクターと、`catalog.wd14_results`・`catalog.wd14_character_results`の推論結果に残る空白を`_`へ置換します。正規化後に同名となる要素は先に現れたものを残し、空のタグは削除します。完了済みJobの再実行や再推論は行いません。更新後は新しいRuntime・Worker・Catalogを同じコードへそろえてください。
 
+マイグレーション018は、キャラクター代表画像の `catalog.character_icons` と、代表画像の顔クロップを生成する `character.icon` Job種別を追加します。既存画像の一括顔クロップや選定は行わず、キャラクター一覧の初回表示で代表画像を選定し、その画像の初回プレビューで顔クロップを生成します。Runtime・Worker・Catalog・Transferを同じコードへ更新してください。選定・ACLフォールバックの検証は `python3 scripts/characters-integration.py`、マイグレーションの検証は `python3 scripts/migration-integration.py` です。
+
+顔クロップJobの回帰テストは、FFmpegと全マイグレーション済みの使い捨てDBで実行します。RuntimeとTransferの応答を疑似化し、`character.icon` Jobの画像取得、顔検出呼び出し、WebP生成、派生Blob保存を確認します。FFmpegのない環境ではスキップされます。
+
+```sh
+OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?sslmode=disable' go test -race ./internal/media -run TestCharacterIconJobDatabase
+```
+
 統合の回帰試験は、開発スタック起動後に次を実行します。生成したAssetは論理削除し、統合用の合成行は終了時に削除します。
 
 ```sh
@@ -538,7 +551,7 @@ docker compose exec transfer ocms reconcile
 - `internal/search/`：PGroonga全文検索、pHash・Chromaprint、pgvector意味検索、RRF統合とCatalogでの最終認可
 - `internal/media/`：Outboxの受信、Jobリース/再試行、メディア処理と索引生成
 - `internal/contracts/`：Job、Passage、Rendition、Embeddingの内部契約
-- `runtime/`：EmbeddingGemma 2とWhisperの独立したPython推論サービス
+- `runtime/`：EmbeddingGemma 2・Whisper・CL Tagger v2・アニメ顔検出の独立したPython推論サービス
 - `infra/verify/`：Hydraの試験用ログイン/同意処理、OIDC試験、Collector設定
 - `infra/postgres/`：PGroonga/pgvectorを含む開発用DBイメージ
 - `internal/platform/`：内部HTTP認証、API応答、OTel Trace / Metric / OTLP Log、相関付き構造化ログ

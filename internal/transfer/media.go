@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"ocms/internal/catalog"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func stringID(b []byte) string {
@@ -39,7 +41,7 @@ func (s *Service) derivative(w http.ResponseWriter, r *http.Request) {
 	profile := r.URL.Query().Get("profile")
 	// Versioned fixed profiles prevent caller-controlled reuse of a different transform.
 	switch profile {
-	case "image.webp-v1", "thumbnail-v1", "thumbnail.display-v1", "video.mp4-v1", "audio.opus-v1", "pdf.page-1-v1":
+	case "image.webp-v1", "thumbnail-v1", "thumbnail.display-v1", "character.icon-v1", "video.mp4-v1", "audio.opus-v1", "pdf.page-1-v1":
 	default:
 		if !validPDFProfile(profile) && !validPDFThumbnailProfile(profile) && !validPDFDisplayProfile(profile) {
 			platform.Error(w, 400, "PROFILE_UNSUPPORTED")
@@ -75,9 +77,10 @@ func (s *Service) derivedContent(w http.ResponseWriter, r *http.Request, preview
 		platform.Error(w, 503, "SERVICE_UNAVAILABLE")
 		return
 	}
+	face := preview && r.URL.Query().Get("face") == "1"
 	var selected *contracts.Rendition
 	if preview {
-		selected = selectPreview(list.Renditions, r.URL.Query().Get("page"), r.URL.Query().Get("thumbnail") == "1")
+		selected = selectPreview(list.Renditions, r.URL.Query().Get("page"), r.URL.Query().Get("thumbnail") == "1", face)
 	} else {
 		for i := range list.Renditions {
 			if list.Renditions[i].ID == r.PathValue("rendition") {
@@ -85,6 +88,9 @@ func (s *Service) derivedContent(w http.ResponseWriter, r *http.Request, preview
 				break
 			}
 		}
+	}
+	if face && strings.HasPrefix(a.MIME, "image/") && (selected == nil || selected.Profile != "character.icon-v1") {
+		s.requestCharacterIcon(r.Context(), *a.BlobID)
 	}
 	if selected != nil {
 		a.BlobID = &selected.BlobID
@@ -113,13 +119,16 @@ func validPDFDisplayProfile(profile string) bool {
 	return strings.HasPrefix(profile, "pdf.display-") && validPDFProfile(strings.Replace(profile, "pdf.display-", "pdf.page-", 1))
 }
 
-func selectPreview(renditions []contracts.Rendition, page string, thumbnail bool) *contracts.Rendition {
+func selectPreview(renditions []contracts.Rendition, page string, thumbnail, face bool) *contracts.Rendition {
 	if page == "" {
 		page = "1"
 	}
 	profiles := []string{"thumbnail.display-v1", "thumbnail-v1", "pdf.page-" + page + "-v1"}
 	if thumbnail {
 		profiles = []string{"thumbnail.display-v1", "pdf.display-" + page + "-v1", "thumbnail-v1", "pdf.page-" + page + "-v1"}
+	}
+	if face {
+		profiles = append([]string{"character.icon-v1"}, profiles...)
 	}
 	for _, profile := range profiles {
 		for i := range renditions {
@@ -129,4 +138,12 @@ func selectPreview(renditions []contracts.Rendition, page string, thumbnail bool
 		}
 	}
 	return nil
+}
+
+// Representative icons request their face crop lazily. The Media service owns
+// job deduplication; the preview always falls back to the ordinary thumbnail.
+func (s *Service) requestCharacterIcon(ctx context.Context, blob string) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = platform.Call(ctx, "POST", os.Getenv("MEDIA_URL")+"/internal/blobs/"+blob+"/character-icon", "", nil, nil)
 }

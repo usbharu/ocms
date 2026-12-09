@@ -4,8 +4,13 @@ import { parseRoute } from '../../lib/routes';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { NativeSelect } from '../ui/native-select';
+import { CharacterIcon } from './CharacterIcon';
 
-export type Tag = { name: string; asset_count: number };
+export type Tag = {
+  name: string;
+  asset_count: number;
+  icon_asset_id?: string;
+};
 export type Link = { source: string; target: string; asset_count: number };
 export type TagData = { tags: Tag[]; links: Link[]; total: number };
 type TagView = 'list' | 'cloud' | 'graph';
@@ -232,7 +237,16 @@ export function TagsPage({
                     {data.tags.map((tag) => (
                       <li key={tag.name}>
                         <button type="button" onClick={() => onOpen(tag.name)}>
-                          <span>{tag.name}</span>
+                          <span className="tag-main">
+                            {kind === 'characters' && (
+                              <CharacterIcon
+                                assetId={tag.icon_asset_id}
+                                name={tag.name}
+                                lazy
+                              />
+                            )}
+                            <span>{tag.name}</span>
+                          </span>
                           <span>{tag.asset_count}件</span>
                         </button>
                       </li>

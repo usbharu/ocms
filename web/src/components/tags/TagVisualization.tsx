@@ -169,7 +169,14 @@ export default function TagVisualization({
             id: ids.get(tag.name),
             name: tag.name,
             label: `${Array.from(tag.name).length > 14 ? `${Array.from(tag.name).slice(0, 14).join('')}…` : tag.name}`,
-            diameter: 8 + 50 * Math.sqrt(tag.asset_count / max),
+            diameter: tag.icon_asset_id
+              ? 24 + 36 * Math.sqrt(tag.asset_count / max)
+              : 8 + 50 * Math.sqrt(tag.asset_count / max),
+            ...(tag.icon_asset_id
+              ? {
+                  icon: `/api/v1/assets/${tag.icon_asset_id}/preview?face=1`,
+                }
+              : {}),
           },
         })),
         ...data.links
@@ -212,6 +219,15 @@ export default function TagVisualization({
             'line-color': '#86b99b',
             'curve-style': 'bezier',
             opacity: 0.16,
+          },
+        },
+        {
+          selector: 'node[icon]',
+          style: {
+            'background-image': 'data(icon)',
+            'background-fit': 'cover',
+            'background-image-opacity': 1,
+            'background-color': '#dcfce7',
           },
         },
         { selector: '.dimmed', style: { opacity: 0.08 } },
