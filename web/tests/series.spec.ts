@@ -648,7 +648,7 @@ for (const width of [1440, 390]) {
     const navigation = page.getByRole('navigation', {
       name: 'シリーズページ操作',
     });
-    await expect(navigation).toHaveText('‹1 / 2 ページ›');
+    await expect(navigation).toHaveText('1 / 2 ページ');
     await expect(
       navigation.getByRole('button', { name: '前のシリーズページ' }),
     ).toBeDisabled();

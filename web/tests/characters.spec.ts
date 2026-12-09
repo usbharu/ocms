@@ -103,7 +103,7 @@ test('character cloud, list, search and graph open an independent exact filter',
     .getByRole('combobox', { name: 'キャラクターを選択' })
     .selectOption('character_a');
   await expect(
-    page.getByText('20件のファイル · 関連キャラクター 1件'),
+    page.getByText('20件のファイル、関連キャラクター 1件'),
   ).toBeVisible();
   await page.screenshot({
     path: '../docs/characters-graph.png',

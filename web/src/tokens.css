@@ -1,0 +1,137 @@
+/*
+ * OCMS design tokens. The only place colours and faces are declared.
+ * Brand values are read from the app icon and the pre-flight palette.
+ */
+:root {
+  /* Spacing: 4px scale, plus 2px optical minimum */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 20px;
+  --space-xl: 24px;
+  --space-2xl: 32px;
+  --space-3xl: 40px;
+  --space-4xl: 64px;
+  --space-5xl: 96px;
+
+  /* Type: fixed app scale, 1.125 to 1.2 */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.4375rem;
+  --text-3xl: 1.625rem;
+  --text-display: 2rem;
+  --text-display-s: 1.4375rem;
+  --text-section: 1.25rem;
+  --text-title: 1rem;
+  --text-lead: 1rem;
+  --leading-tight: 1.18;
+  --leading-body: 1.55;
+  --tracking-display: -0.015em;
+  --display-weight: 600;
+
+  /* Colour: cool green-grey paper, pine ink, brand green as the only signal */
+  --color-paper: oklch(96.8% 0.008 150);
+  --color-paper-2: oklch(99% 0.004 150);
+  --color-paper-3: oklch(93% 0.012 150);
+  --color-ink: oklch(23% 0.022 158);
+  --color-ink-2: oklch(35% 0.018 158);
+  --color-muted: oklch(48% 0.016 158);
+  --color-rule: oklch(86% 0.014 150);
+  --color-rule-strong: oklch(76% 0.018 150);
+  --color-brand: #15803d;
+  --color-brand-strong: #0e5b2b;
+  --color-brand-ink: #ffffff;
+  --color-favorite: #eab308;
+  --color-danger: oklch(52% 0.19 27);
+  --color-danger-soft: oklch(95% 0.02 27);
+  --color-warning: oklch(48% 0.12 75);
+  --color-warning-soft: oklch(96% 0.03 85);
+  --color-focus: oklch(42% 0.13 155);
+  --color-viewer-bg: oklch(17% 0.012 158);
+  --color-viewer-surface: oklch(22% 0.014 158);
+  --color-viewer-ink: oklch(94% 0.006 150);
+  --color-viewer-muted: oklch(72% 0.012 150);
+  --color-viewer-rule: oklch(38% 0.014 150);
+  --color-viewer-focus: oklch(80% 0.13 150);
+  --color-viewer-danger: oklch(78% 0.12 27);
+
+  /* shadcn/ui aliases, kept for the primitives */
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
+  --card: var(--color-paper-2);
+  --card-foreground: var(--color-ink);
+  --primary: var(--color-brand);
+  --primary-foreground: var(--color-brand-ink);
+  --secondary: var(--color-paper-3);
+  --secondary-foreground: var(--color-ink);
+  --muted: var(--color-paper-3);
+  --muted-foreground: var(--color-muted);
+  --accent: var(--color-paper-3);
+  --accent-foreground: var(--color-ink);
+  --destructive: var(--color-danger);
+  --destructive-foreground: var(--color-brand-ink);
+  --destructive-muted: var(--color-danger-soft);
+  --warning: var(--color-warning);
+  --border: var(--color-rule);
+  --input: var(--color-muted);
+  --ring: var(--color-focus);
+
+  /* Type families: the OS Japanese voice for the tool, mono for measurements */
+  --font-body:
+    "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic",
+    "Noto Sans JP", system-ui, sans-serif;
+  --font-display: var(--font-body);
+  --font-mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-outlier: var(--font-mono);
+
+  /* Geometry and depth */
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --radius-frame: 2px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+  --rule-strong: 2px;
+  --shadow-card: none;
+  --header-height: 64px;
+  --progress-height: 6px;
+  --container: 1600px;
+  --gutter: 40px;
+  --gap-columns: 20px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  /* Layers */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+}
+
+@media (max-width: 68.75rem) {
+  :root {
+    --gutter: 24px;
+    --gap-columns: 16px;
+  }
+}
+
+@media (max-width: 40rem) {
+  :root {
+    --gutter: 16px;
+    --gap-columns: 12px;
+  }
+}

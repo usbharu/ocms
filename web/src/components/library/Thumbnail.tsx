@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { type Asset, kindOf } from '../../lib/assets';
 
-export function Thumbnail({ asset }: { asset: Asset }) {
+export function Thumbnail({
+  asset,
+  priority = false,
+}: {
+  asset: Asset;
+  priority?: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   const kind = kindOf(asset);
   const isPDF = asset.mime_type === 'application/pdf';
@@ -18,7 +24,15 @@ export function Thumbnail({ asset }: { asset: Asset }) {
   return (
     <span className="thumbnail" aria-hidden="true">
       {hasPreview && !failed ? (
-        <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} />
+        <img
+          src={url}
+          alt=""
+          width={160}
+          height={160}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : undefined}
+          onError={() => setFailed(true)}
+        />
       ) : (
         <span className="thumbnail-placeholder">
           {kind === 'audio'

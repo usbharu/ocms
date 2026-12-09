@@ -125,6 +125,7 @@ export function AssetDetails({
             key={mediaURL(preview)}
             muted
             preload="metadata"
+            poster={`/api/v1/assets/${preview.asset_id}/preview`}
             src={mediaURL(preview)}
           />
         ) : preview?.mime_type.startsWith('audio/') ? (
@@ -147,18 +148,16 @@ export function AssetDetails({
         )}
       </button>
       {locationOf(selected) && (
-        <p className="match-location">
-          検索の一致箇所 · {locationOf(selected)}
-        </p>
+        <p className="match-location">検索の一致箇所：{locationOf(selected)}</p>
       )}
       {!selected.series_kind && (
-        <Button asChild variant="outline" className="open-original">
+        <Button asChild variant="default" className="open-original">
           <a
             href={`/api/v1/assets/${selected.asset_id}/content${selected.page_number ? `#page=${selected.page_number}` : ''}`}
             target="_blank"
             rel="noreferrer"
           >
-            元ファイルを開く <span aria-hidden="true">↗</span>
+            元ファイルを開く
           </a>
         </Button>
       )}
@@ -230,7 +229,7 @@ export function AssetDetails({
               </div>
               <small>
                 試行 {j.attempts}
-                {j.error_code ? ` · ${j.error_code}` : ''}
+                {j.error_code ? `：${j.error_code}` : ''}
               </small>
             </div>
           ))}
@@ -255,8 +254,7 @@ export function AssetDetails({
                     target="_blank"
                     rel="noreferrer"
                   >
-                    {renditionName(d.profile_id)}{' '}
-                    <span aria-hidden="true">↗</span>
+                    {renditionName(d.profile_id)}
                   </a>
                 </li>
               ))}

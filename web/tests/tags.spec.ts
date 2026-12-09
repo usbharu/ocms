@@ -126,7 +126,7 @@ test('library graph supports selection, zoom and keyboard navigation', async ({
   await expect(graph.locator('canvas').first()).toBeVisible();
   await expect(graph).toHaveAttribute('aria-busy', 'false');
   await page.getByRole('combobox', { name: 'タグを選択' }).selectOption('旅行');
-  await expect(page.getByText('20件のファイル · 関連タグ 1件')).toBeVisible();
+  await expect(page.getByText('20件のファイル、関連タグ 1件')).toBeVisible();
   // The selection summary renders before Cytoscape finishes moving the viewport.
   await expect
     .poll(() =>

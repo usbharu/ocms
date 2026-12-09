@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { prefetchPage } from '../../lib/pageModules';
 import { Button } from '../ui/button';
@@ -32,14 +32,30 @@ export function AppHeader({
   authenticated: boolean;
   onLogout: () => void;
 }) {
+  const nav = useRef<HTMLElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the active section changes.
+  useEffect(() => {
+    const element = nav.current;
+    const active = element?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!element || !active) return;
+    const viewport = element.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    if (box.left < viewport.left || box.right > viewport.right) {
+      element.scrollTo({
+        left: element.scrollLeft + box.left - viewport.left - 12,
+        behavior: 'auto',
+      });
+    }
+  }, [section, authenticated]);
+
   return (
     <header className="app-header">
       <Link className="brand" to="/library" aria-label="OCMS ホーム">
-        <span aria-hidden="true">◈</span>
+        <span className="brand-mark" aria-hidden="true" />
         <span className="brand-name">OCMS</span>
       </Link>
       {authenticated && (
-        <nav className="workspace-nav" aria-label="ワークスペース">
+        <nav ref={nav} className="workspace-nav" aria-label="ワークスペース">
           {(
             [
               ['library', 'ライブラリ'],

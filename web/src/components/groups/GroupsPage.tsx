@@ -147,6 +147,7 @@ function GroupRow({
   return (
     <li>
       <Link to={`/groups/${group.group_id}`}>{group.name}</Link>
+      {group.builtin && <span className="group-builtin">標準</span>}
       {!group.builtin &&
         (editing ? (
           <form

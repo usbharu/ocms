@@ -8,3 +8,4 @@ __pycache__/
 /web/test-results/
 /web/playwright-report/
 /web/storybook-static/
+/.hallmark/

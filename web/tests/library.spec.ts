@@ -821,11 +821,11 @@ test('paginates beyond 200 files, preserves selection and resets filters', async
   await mockPaginatedLibrary(page);
   const nav = page.getByRole('navigation', { name: 'ページネーション' });
   await expect(page.locator('.file')).toHaveCount(200);
-  await expect(nav).toContainText('1–200 / 217 件');
+  await expect(nav).toContainText('1〜200 / 217 件');
   await expect(nav.getByRole('button', { name: '前へ' })).toBeDisabled();
   await page.getByRole('button', { name: 'ファイル 1', exact: true }).click();
   await nav.getByRole('button', { name: '次へ' }).click();
-  await expect(nav).toContainText('201–217 / 217 件');
+  await expect(nav).toContainText('201〜217 / 217 件');
   await expect(
     page.getByRole('region', { name: 'ファイル詳細' }),
   ).toContainText('ファイル 1');
@@ -882,13 +882,13 @@ test('search and comparison results paginate and filters reset the page', async 
   await page.getByRole('searchbox').fill('pdf');
   await page.getByRole('button', { name: '検索', exact: true }).click();
   const nav = page.getByRole('navigation', { name: 'ページネーション' });
-  await expect(nav).toContainText('1–200 / 201 件');
+  await expect(nav).toContainText('1〜200 / 201 件');
   await nav.getByRole('button', { name: '次へ' }).click();
   await expect(
     page.getByRole('button', { name: '結果 201', exact: true }),
   ).toBeVisible();
   await nav.getByRole('button', { name: '前へ' }).click();
-  await expect(nav).toContainText('1–200 / 201 件');
+  await expect(nav).toContainText('1〜200 / 201 件');
   await nav.getByRole('button', { name: '次へ' }).click();
   await page.getByRole('button', { name: '画像', exact: true }).click();
   await expect(page.locator('.file')).toHaveCount(51);
@@ -896,9 +896,9 @@ test('search and comparison results paginate and filters reset the page', async 
   await page
     .getByRole('button', { name: '完全一致ファイル', exact: true })
     .click();
-  await expect(nav).toContainText('1–200 / 201 件');
+  await expect(nav).toContainText('1〜200 / 201 件');
   await nav.getByRole('button', { name: '次へ' }).click();
-  await expect(nav).toContainText('201–201 / 201 件');
+  await expect(nav).toContainText('201〜201 / 201 件');
 });
 
 test('desktop details stay in the viewport and scroll independently', async ({
@@ -1230,7 +1230,7 @@ test('viewer crosses API page boundaries and keeps the displayed page on return'
   await page.keyboard.press('Escape');
   await expect(
     page.getByRole('navigation', { name: 'ページネーション' }),
-  ).toContainText('1–200 / 201 件');
+  ).toContainText('1〜200 / 201 件');
 });
 
 test('unsupported and broken files retain navigation and original links', async ({
@@ -1844,7 +1844,7 @@ for (const [field, label] of [
       ).toHaveAttribute('aria-pressed', 'true');
       await expect(
         page.getByRole('navigation', { name: 'ページネーション' }),
-      ).toContainText('1–200 / 201 件');
+      ).toContainText('1〜200 / 201 件');
     });
   }
 }
