@@ -402,7 +402,7 @@ export function SeriesPage({ request }: { request: Request }) {
                           aria-label={`${asset.filename}を上へ`}
                           onClick={() => reorder(position, -1)}
                         >
-                          ↑
+                          上
                         </Button>
                         <Button
                           variant="outline"
@@ -411,7 +411,7 @@ export function SeriesPage({ request }: { request: Request }) {
                           aria-label={`${asset.filename}を下へ`}
                           onClick={() => reorder(position, 1)}
                         >
-                          ↓
+                          下
                         </Button>
                         <Button
                           type="button"
@@ -477,7 +477,7 @@ export function SeriesPage({ request }: { request: Request }) {
                         <span>
                           {asset.filename}
                           {asset.reasons?.length ? (
-                            <small>{asset.reasons.join('・')}</small>
+                            <small>{asset.reasons.join('、')}</small>
                           ) : null}
                         </span>
                         <Button
@@ -534,7 +534,7 @@ export function SeriesPage({ request }: { request: Request }) {
         </div>
         {deleteError && <p role="alert">{deleteError}</p>}
         <p>
-          {series.tags.join('・')} {series.characters?.join('・')}{' '}
+          {series.tags.join('、')} {series.characters?.join('、')}{' '}
           {series.rating}
         </p>
         <ol className="series-members">
@@ -579,9 +579,11 @@ export function SeriesPage({ request }: { request: Request }) {
     <section className="series-page">
       <div className="series-actions">
         <h1>シリーズ</h1>
-        <Button asChild>
-          <Link to="/series/new">シリーズを作成</Link>
-        </Button>
+        {!loading && items.length > 0 && (
+          <Button asChild>
+            <Link to="/series/new">シリーズを作成</Link>
+          </Button>
+        )}
       </div>
       <label className="series-list-kind" htmlFor="series-list-kind">
         種類{' '}
@@ -599,13 +601,21 @@ export function SeriesPage({ request }: { request: Request }) {
       {loading && <p role="status">読み込み中…</p>}
       {deleteError && <p role="alert">{deleteError}</p>}
       {items.length === 0 ? (
-        <p>
-          {listKind === 'collection'
-            ? '通常シリーズがありません'
-            : listKind === 'composite'
-              ? '一体型シリーズがありません'
-              : 'シリーズがありません'}
-        </p>
+        <div className="empty">
+          <span className="empty-icon" aria-hidden="true">
+            ▤
+          </span>
+          <h3>
+            {listKind === 'collection'
+              ? '通常シリーズがありません'
+              : listKind === 'composite'
+                ? '一体型シリーズがありません'
+                : 'シリーズがありません'}
+          </h3>
+          <Button asChild>
+            <Link to="/series/new">シリーズを作成</Link>
+          </Button>
+        </div>
       ) : (
         <ul className="series-members series-list">
           {items.map((asset) => (

@@ -113,7 +113,7 @@ export function AssetList({
             </div>
           )}
           <div className={`file-items view-${view}`}>
-            {assets.map((a) => {
+            {assets.map((a, index) => {
               const recommendation = recommendations?.find(
                 (item) => item.asset_id === a.asset_id,
               );
@@ -163,10 +163,16 @@ export function AssetList({
                       a.rating !== 'unrated' && (
                         <span className="rating-badge">R-18</span>
                       )}
+                    <span className="frame-number" aria-hidden="true">
+                      {String(
+                        (currentPage - 1) * pageSize + index + 1,
+                      ).padStart(2, '0')}
+                    </span>
                     {view !== 'list' && seriesBadge}
                     <Thumbnail
                       key={`${a.asset_id}:${a.status}:${a.page_number ?? 1}`}
                       asset={a}
+                      priority={index === 0}
                     />
                     <span
                       className={`file-info${view === 'grid' ? ' visually-hidden' : ''}`}
@@ -182,7 +188,7 @@ export function AssetList({
                               kinds.find((k) => k.id === kindOf(a))?.label}
                             {a.tags.length > 0 && (
                               <span className="file-tags">
-                                {a.tags.join(' · ')}
+                                {a.tags.join('、')}
                               </span>
                             )}
                           </span>
@@ -213,7 +219,7 @@ export function AssetList({
       {pageCount > 1 && (
         <nav className="pagination" aria-label="ページネーション">
           <span className="count" aria-live="polite">
-            {(currentPage - 1) * pageSize + 1}–
+            {(currentPage - 1) * pageSize + 1}〜
             {Math.min(currentPage * pageSize, resultCount)} / {resultCount} 件
           </span>
           <div className="pagination-controls">

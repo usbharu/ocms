@@ -29,7 +29,22 @@ export function SearchForm({
       }}
     >
       <div className="search-field">
-        <span aria-hidden="true">⌕</span>
+        <span aria-hidden="true">
+          <svg
+            aria-hidden="true"
+            focusable="false"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          >
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="m16 16 4 4" />
+          </svg>
+        </span>
         <Input
           type="search"
           aria-label="検索クエリ"

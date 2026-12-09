@@ -48,6 +48,12 @@ export function AmbientBackdrop({ url }: { url: string }) {
     let image: HTMLImageElement | null = null;
     let frame = 0;
     let active = true;
+    const veil =
+      getComputedStyle(document.documentElement)
+        .getPropertyValue('--color-viewer-bg')
+        .trim() || 'oklch(17% 0.012 158)';
+    const veilWithAlpha = (alpha: number) =>
+      veil.endsWith(')') ? `${veil.slice(0, -1)} / ${alpha})` : veil;
     context.clearRect(0, 0, element.width, element.height);
 
     function render(source: HTMLImageElement) {
@@ -68,7 +74,7 @@ export function AmbientBackdrop({ url }: { url: string }) {
       if (element.width !== textureWidth) element.width = textureWidth;
       if (element.height !== textureHeight) element.height = textureHeight;
       context.clearRect(0, 0, textureWidth, textureHeight);
-      context.fillStyle = '#101311';
+      context.fillStyle = veilWithAlpha(1);
       context.fillRect(0, 0, textureWidth, textureHeight);
       context.globalAlpha = 0.62;
       context.imageSmoothingEnabled = true;
@@ -98,9 +104,9 @@ export function AmbientBackdrop({ url }: { url: string }) {
         textureHeight / 2,
         Math.hypot(textureWidth, textureHeight) / 2,
       );
-      vignette.addColorStop(0, 'rgba(16, 19, 17, 0)');
-      vignette.addColorStop(0.55, 'rgba(16, 19, 17, 0.28)');
-      vignette.addColorStop(1, 'rgba(16, 19, 17, 0.78)');
+      vignette.addColorStop(0, veilWithAlpha(0));
+      vignette.addColorStop(0.55, veilWithAlpha(0.28));
+      vignette.addColorStop(1, veilWithAlpha(0.78));
       context.fillStyle = vignette;
       context.fillRect(0, 0, textureWidth, textureHeight);
     }

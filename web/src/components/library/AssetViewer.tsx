@@ -352,16 +352,17 @@ export function AssetViewer({
                 media?.id !== asset.asset_id ? (
                 <p role="status">プレイヤーを読み込み中…</p>
               ) : asset.mime_type.startsWith('video/') ? (
-                // biome-ignore lint/a11y/useMediaCaption: Uploaded media has no caption rendition contract.
                 <video
                   key={mediaURL}
                   controls
                   autoPlay={continuous}
+                  muted={continuous}
                   onEnded={() => {
                     if (autoAdvance) onNavigate(1);
                   }}
                   playsInline
                   preload="metadata"
+                  poster={`/api/v1/assets/${asset.cover_asset_id || asset.asset_id}/preview`}
                   src={`${mediaURL}${asset.start_ms !== undefined ? `#t=${asset.start_ms / 1000}` : ''}`}
                   onError={() => setError('動画を再生できません。')}
                 />
@@ -401,7 +402,7 @@ export function AssetViewer({
             disabled={!hasPrevious}
             onClick={() => onNavigate(-1)}
           >
-            ‹ 前へ
+            前へ
           </Button>
           <Button
             variant="ghost"
@@ -409,7 +410,7 @@ export function AssetViewer({
             disabled={!hasNext}
             onClick={() => onNavigate(1)}
           >
-            次へ ›
+            次へ
           </Button>
         </div>
         {visual && (
@@ -454,12 +455,12 @@ export function AssetViewer({
         )}
         {!asset.series_kind && (
           <a href={contentURL} target="_blank" rel="noreferrer">
-            元ファイル ↗
+            元ファイル
           </a>
         )}
         <p className="viewer-hint">
           <span>
-            左右にスワイプで移動{visual ? ' · 拡大後はドラッグで移動' : ''}
+            左右にスワイプで移動{visual ? '。拡大後はドラッグで移動' : ''}
           </span>
         </p>
       </footer>

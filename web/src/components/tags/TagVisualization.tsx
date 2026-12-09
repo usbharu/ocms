@@ -41,14 +41,18 @@ function WordCloud({
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     if (!context) return;
-    context.font = '100px sans-serif';
+    const family =
+      getComputedStyle(document.documentElement)
+        .getPropertyValue('--font-body')
+        .trim() || 'sans-serif';
+    context.font = `100px ${family}`;
     const max = Math.max(1, ...tags.map((tag) => tag.asset_count));
     const layout = cloud<Word>()
       .size([size.width, size.height])
       .words(tags.map((tag) => ({ text: tag.name, count: tag.asset_count })))
       .padding(5)
       .rotate(0)
-      .font('sans-serif')
+      .font(family)
       .fontSize((word) =>
         Math.min(
           16 + 48 * Math.sqrt(word.count / max),
@@ -70,7 +74,7 @@ function WordCloud({
   return (
     <>
       <section
-        className="tag-cloud"
+        className={`tag-cloud${tags.length <= 2 ? ' is-sparse' : ''}`}
         ref={container}
         aria-label={`${label}のワードクラウド`}
         aria-busy={!complete}
@@ -89,7 +93,7 @@ function WordCloud({
                 tabIndex={0}
                 textAnchor="middle"
                 transform={`translate(${word.x},${word.y})`}
-                style={{ fontSize: word.size, fontFamily: 'sans-serif' }}
+                style={{ fontSize: word.size, fontFamily: 'var(--font-body)' }}
                 aria-label={`${word.text}：${word.count}件`}
                 onClick={() => onOpen(word.text)}
                 onKeyDown={(event) => {
@@ -159,6 +163,31 @@ export default function TagVisualization({
   ).length;
   useEffect(() => {
     if (view !== 'graph' || !container.current) return;
+    const token = (name: string) =>
+      getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const color = (name: string) => {
+      const raw = token(name);
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext('2d');
+      if (!context) return raw;
+      context.fillStyle = raw;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      return a === 255
+        ? `rgb(${r}, ${g}, ${b})`
+        : `rgba(${r}, ${g}, ${b}, ${a / 255})`;
+    };
+    const colors = {
+      paper2: color('--color-paper-2'),
+      paper3: color('--color-paper-3'),
+      ink2: color('--color-ink-2'),
+      rule: color('--color-rule'),
+      ruleStrong: color('--color-rule-strong'),
+      brand: color('--color-brand'),
+      body: token('--font-body'),
+    };
     const ids = new Map(graphTags.map((tag, i) => [tag.name, `tag-${i}`]));
     const max = Math.max(1, ...graphTags.map((tag) => tag.asset_count));
     const cy = cytoscape({
@@ -197,18 +226,19 @@ export default function TagVisualization({
             width: 'data(diameter)',
             height: 'data(diameter)',
             label: 'data(label)',
-            'background-color': '#dcfce7',
-            'border-color': '#15803d',
-            'border-width': 2,
-            color: '#24312b',
+            'background-color': colors.paper3,
+            'border-color': colors.ruleStrong,
+            'border-width': 1,
+            color: colors.ink2,
+            'font-family': colors.body,
             'font-size': 12,
             'min-zoomed-font-size': 8,
             'text-wrap': 'wrap',
             'text-valign': 'bottom',
             'text-margin-y': 8,
             'text-max-width': '120px',
-            'text-background-color': '#fff',
-            'text-background-opacity': 0.7,
+            'text-background-color': colors.paper2,
+            'text-background-opacity': 0.86,
             'text-background-padding': '3px',
           },
         },
@@ -216,9 +246,9 @@ export default function TagVisualization({
           selector: 'edge',
           style: {
             width: 'data(weight)',
-            'line-color': '#86b99b',
+            'line-color': colors.ruleStrong,
             'curve-style': 'bezier',
-            opacity: 0.16,
+            opacity: 0.4,
           },
         },
         {
@@ -227,10 +257,10 @@ export default function TagVisualization({
             'background-image': 'data(icon)',
             'background-fit': 'cover',
             'background-image-opacity': 1,
-            'background-color': '#dcfce7',
+            'background-color': colors.paper3,
           },
         },
-        { selector: '.dimmed', style: { opacity: 0.08 } },
+        { selector: '.dimmed', style: { opacity: 0.12 } },
         {
           selector: 'node.highlighted',
           style: {
@@ -243,7 +273,11 @@ export default function TagVisualization({
         },
         {
           selector: ':selected',
-          style: { 'background-color': '#15803d', 'border-width': 4 },
+          style: {
+            'background-color': colors.brand,
+            'border-color': colors.brand,
+            'border-width': 3,
+          },
         },
       ],
       layout: { name: 'circle', fit: false, spacingFactor: 1.8 },
@@ -482,7 +516,7 @@ export default function TagVisualization({
         {active && (
           <span aria-live="polite">
             {active.asset_count}件のファイル
-            {view === 'graph' ? ` · 関連${label} ${neighbors}件` : ''}
+            {view === 'graph' ? `、関連${label} ${neighbors}件` : ''}
           </span>
         )}
         {active && (

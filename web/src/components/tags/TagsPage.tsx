@@ -201,8 +201,8 @@ export function TagsPage({
                   ? `「${query.trim()}」の${label}`
                   : `すべての${label}`}
               </h2>
-              <span role={loading ? 'status' : undefined}>
-                {loading ? `${label}を読み込み中…` : `${data.total}${label}`}
+              <span className="count" role={loading ? 'status' : undefined}>
+                {loading ? `${label}を読み込み中…` : `${data.total} 件`}
               </span>
             </div>
             {data.total === 0 ? (

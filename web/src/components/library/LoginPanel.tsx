@@ -9,9 +9,7 @@ export function LoginPanel({
 }) {
   return (
     <section className="login">
-      <span className="login-mark" aria-hidden="true">
-        ◈
-      </span>
+      <span className="login-mark brand-mark" aria-hidden="true" />
       <h1>ライブラリにログイン</h1>
       {development ? (
         <>

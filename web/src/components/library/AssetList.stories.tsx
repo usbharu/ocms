@@ -150,7 +150,7 @@ export const Recommendations: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByText('評価 92.1')).toBeVisible();
     await expect(
-      canvas.getAllByText('共通タグ：旅行 · 風景 · 画像 · ほか1件')[0],
+      canvas.getAllByText('共通タグ：旅行、風景、画像、ほか1件')[0],
     ).toBeVisible();
     await expect(
       canvas.getAllByText('共通キャラクター：キャラクターA')[0],

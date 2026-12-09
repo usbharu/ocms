@@ -20,6 +20,8 @@ export function CharacterIcon({
         <img
           src={`/api/v1/assets/${assetId}/preview?face=1`}
           alt=""
+          width={96}
+          height={96}
           loading={lazy ? 'lazy' : 'eager'}
           onError={() => setFailedFor(assetId)}
         />
