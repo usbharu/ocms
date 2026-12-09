@@ -54,6 +54,32 @@ func TestAuthAndCSRFBoundary(t *testing.T) {
 	}
 }
 
+func TestCharacterIconRoutesToCatalog(t *testing.T) {
+	t.Setenv("AUTH_MODE", "development")
+	t.Setenv("PUBLIC_URL", "http://localhost:8080")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/characters/icon" || r.URL.Query().Get("name") != "hero" || r.Header.Get("X-Principal") != "reader" {
+			t.Error("incorrect character icon proxy request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"icon_asset_id":"asset"}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("CATALOG_URL", upstream.URL)
+	s, err := New(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.sessions["session"] = session{Principal: "reader", Expiry: time.Now().Add(time.Hour)}
+	req := httptest.NewRequest("GET", "/api/v1/characters/icon?name=hero", nil)
+	req.AddCookie(&http.Cookie{Name: "ocms_session", Value: "session"})
+	response := httptest.NewRecorder()
+	s.Handler(fstest.MapFS{}).ServeHTTP(response, req)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"icon_asset_id":"asset"`) {
+		t.Fatalf("unexpected response: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestViewerContentSecurityPolicy(t *testing.T) {
 	t.Setenv("AUTH_MODE", "development")
 	t.Setenv("PUBLIC_URL", "http://localhost:8080")

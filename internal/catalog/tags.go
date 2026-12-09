@@ -142,16 +142,35 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
 		platform.Error(w, 400, "INVALID_SORT")
 		return
 	}
-	var result json.RawMessage
-	err := s.DB.QueryRow(r.Context(), `WITH visible AS MATERIALIZED (
- SELECT DISTINCT a.id::text AS id,t.name,a.created_at FROM catalog.display_assets a `+source+`
- WHERE `+displayed+` AND btrim(t.name)<>''
+	visibleExtra := ""
+	iconCTEs := ""
+	iconJoin := ""
+	iconField := ""
+	iconAggOpen, iconAggClose := "json_agg(", ")"
+	if key == "characters" {
+		visibleExtra = `,a.mime_type,cardinality(a.characters) AS character_count`
+		iconCTEs = `, fallback AS MATERIALIZED (
+ SELECT DISTINCT ON (v.name) v.name,v.id AS asset_id
+ FROM visible v JOIN top_tags t ON t.name=v.name
+ WHERE v.mime_type LIKE 'image/%'
+ ORDER BY v.name,` + characterIconOrder + `
+), icons AS MATERIALIZED (
+ SELECT v.name,v.id AS asset_id
+ FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id::text=v.id
+)`
+		iconJoin = ` LEFT JOIN icons i USING(name) LEFT JOIN fallback f USING(name)`
+		iconField = `,'icon_asset_id',coalesce(i.asset_id,f.asset_id)`
+		iconAggOpen, iconAggClose = "json_strip_nulls(json_agg(", "))"
+	}
+	query := `WITH visible AS MATERIALIZED (
+ SELECT DISTINCT a.id::text AS id,t.name,a.created_at` + visibleExtra + ` FROM catalog.display_assets a ` + source + `
+ WHERE ` + displayed + ` AND btrim(t.name)<>''
  ), counts AS MATERIALIZED (
  SELECT name,count(*) AS asset_count,min(created_at) AS earliest_at,max(created_at) AS latest_at
  FROM visible WHERE strpos(lower(name),lower($2))>0 GROUP BY name
  ), top_tags AS MATERIALIZED (
  SELECT * FROM counts ORDER BY asset_count DESC,name COLLATE "C" LIMIT 200
- ), graph_tags AS MATERIALIZED (
+ )` + iconCTEs + `, graph_tags AS MATERIALIZED (
  SELECT * FROM top_tags ORDER BY asset_count DESC,name COLLATE "C" LIMIT 60
  ), graph_assets AS MATERIALIZED (
  SELECT v.* FROM visible v JOIN graph_tags t USING(name)
@@ -160,10 +179,28 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
  FROM graph_assets a JOIN graph_assets b ON a.id=b.id AND a.name COLLATE "C" < b.name COLLATE "C"
  GROUP BY a.name,b.name
  ) SELECT json_build_object(
- '`+key+`',COALESCE((SELECT json_agg(json_build_object('name',t.name,'asset_count',t.asset_count) ORDER BY `+order+`) FROM top_tags t),'[]'::json),
+ '` + key + `',COALESCE((SELECT ` + iconAggOpen + `json_build_object('name',t.name,'asset_count',t.asset_count` + iconField + `) ORDER BY ` + order + iconAggClose + ` FROM top_tags t` + iconJoin + `),'[]'::json),
  'total',(SELECT count(*) FROM counts),
  'links',COALESCE((SELECT json_agg(l ORDER BY source COLLATE "C",target COLLATE "C") FROM links l),'[]'::json)
- )`, user(r), r.URL.Query().Get("q")).Scan(&result)
+ )`
+	var result json.RawMessage
+	var err error
+	if key == "characters" {
+		tx, beginErr := s.DB.Begin(r.Context())
+		if beginErr != nil {
+			platform.RespondError(w, beginErr)
+			return
+		}
+		defer tx.Rollback(r.Context())
+		if err = ensureCharacterIcons(r.Context(), tx, user(r), ""); err == nil {
+			err = tx.QueryRow(r.Context(), query, user(r), r.URL.Query().Get("q")).Scan(&result)
+		}
+		if err == nil {
+			err = tx.Commit(r.Context())
+		}
+	} else {
+		err = s.DB.QueryRow(r.Context(), query, user(r), r.URL.Query().Get("q")).Scan(&result)
+	}
 	if err != nil {
 		platform.RespondError(w, err)
 		return

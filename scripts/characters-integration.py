@@ -31,12 +31,12 @@ assert status==item['expected'], 'unexpected internal API status: '+str(status)
 
 a, b, hidden = prefix + '-a', prefix + '-b', prefix + '-hidden'
 try:
-    sql(f"""INSERT INTO catalog.assets(id,owner_id,filename,mime_type,tags) VALUES
-        ('{ids[0]}','{aid}','{prefix}-1','image/png',ARRAY['{a}','{a}','{b}']),
-        ('{ids[1]}','{aid}','{prefix}-2','image/png',ARRAY['{a}']),
-        ('{ids[2]}','{bid}','{prefix}-3','image/png',ARRAY['{a}','{b}']),
-        ('{ids[3]}','{bid}','{prefix}-4','image/png',ARRAY['{a}','{hidden}']),
-        ('{ids[4]}','{aid}','{prefix}-5','image/png',ARRAY['{hidden}']);
+    sql(f"""INSERT INTO catalog.assets(id,owner_id,filename,mime_type,tags,created_at) VALUES
+        ('{ids[0]}','{aid}','{prefix}-1','image/png',ARRAY['{a}','{a}','{b}'],now()-interval '4 minutes'),
+        ('{ids[1]}','{aid}','{prefix}-2','image/png',ARRAY['{a}'],now()-interval '3 minutes'),
+        ('{ids[2]}','{bid}','{prefix}-3','image/png',ARRAY['{a}','{b}'],now()-interval '2 minutes'),
+        ('{ids[3]}','{bid}','{prefix}-4','image/png',ARRAY['{a}','{hidden}'],now()-interval '1 minute'),
+        ('{ids[4]}','{aid}','{prefix}-5','image/png',ARRAY['{hidden}'],now());
         UPDATE catalog.assets SET deleted_at=now() WHERE id='{ids[4]}';
         INSERT INTO catalog.grants(asset_id,principal_id,permission)
         VALUES ('{ids[2]}','{aid}','read');""")
@@ -45,11 +45,28 @@ try:
       WHERE id IN ({','.join("'" + x + "'" for x in ids)}) ON CONFLICT DO NOTHING;""")
     result = alice.call('GET', '/api/v1/characters?q=' + prefix)[2]
     assert result['total'] == 2
-    assert result['characters'] == [{'name': a, 'asset_count': 3}, {'name': b, 'asset_count': 2}]
+    # A single-character image wins over newer group images. The fallback for b
+    # uses the newest image because no single-character b image exists.
+    assert result['characters'] == [
+        {'name': a, 'asset_count': 3, 'icon_asset_id': ids[1]},
+        {'name': b, 'asset_count': 2, 'icon_asset_id': ids[2]},
+    ]
     assert result['links'] == [{'source': a, 'target': b, 'asset_count': 2}]
-    assert bob.call('GET', '/api/v1/characters?q=' + prefix)[2]['total'] == 3
+    bob_result = bob.call('GET', '/api/v1/characters?q=' + prefix)[2]
+    assert bob_result['total'] == 3
+    bob_a = next(item for item in bob_result['characters'] if item['name'] == a)
+    # Alice's stored icon is private; Bob receives the newest image he can read.
+    assert bob_a['icon_asset_id'] == ids[3]
     assert alice.call('GET', '/api/v1/characters?q=' + prefix.upper())[2] == result
     assert alice.call('GET', '/api/v1/characters?q=' + hidden)[2] == {'characters': [], 'links': [], 'total': 0}
+    icon = alice.call('GET', '/api/v1/characters/icon?name=' + quote(a))[2]
+    assert icon == {'icon_asset_id': ids[1]}
+    assert bob.call('GET', '/api/v1/characters/icon?name=' + quote(a))[2] == {'icon_asset_id': ids[3]}
+    assert alice.call('GET', '/api/v1/characters/icon?name=' + quote(prefix + '-missing'))[2] == {}
+    alice.call('GET', '/api/v1/characters/icon', expected=400)
+    alice.call('GET', '/api/v1/characters/icon?name=', expected=400)
+    Client().call('GET', '/api/v1/characters/icon?name=' + quote(a), expected=401)
+    assert sql(f"SELECT asset_id::text FROM catalog.character_icons WHERE name='{a}'") == ids[1]
     result = alice.call('GET', '/api/v1/assets?character=' + quote(a) + '&limit=2')[2]
     assert result['total'] == 3 and len(result['assets']) == 2
     assert alice.call('GET', '/api/v1/assets?character=' + quote(a) + '&offset=2')[2]['total'] == 3
@@ -60,7 +77,13 @@ try:
     alice.call('PATCH', '/api/v1/assets/' + ids[1], {'characters': [' ']}, expected=400)
     assert alice.call('GET', '/api/v1/assets?q=' + quote(b))[2]['total'] >= 3
     counts = alice.call('GET', '/api/v1/characters?q=' + prefix)[2]['characters']
-    assert counts == [{'name': b, 'asset_count': 3}, {'name': a, 'asset_count': 2}]
+    # a's stored icon no longer carries a, so it is re-selected. b keeps its
+    # stored icon even though ids[1] has become a single-character b image.
+    assert counts == [
+        {'name': b, 'asset_count': 3, 'icon_asset_id': ids[2]},
+        {'name': a, 'asset_count': 2, 'icon_asset_id': ids[2]},
+    ]
+    assert sql(f"SELECT asset_id::text FROM catalog.character_icons WHERE name='{a}'") == ids[2]
     alice.call('DELETE', '/api/v1/assets/' + ids[0], expected=204)
     assert alice.call('GET', '/api/v1/characters?q=' + prefix)[2]['links'][0]['asset_count'] == 1
     # Exercise result and graph caps without uploads or media processing.
@@ -71,7 +94,7 @@ try:
     graph_names = {tag['name'] for tag in result['characters'][:60]}
     assert all(link['source'] in graph_names and link['target'] in graph_names for link in result['links'])
     Client().call('GET', '/api/v1/characters', expected=401)
-    check('character independence, counts, duplicate labels, graph edges, read grants, private/deleted exclusion, exact character pagination, edits and caps')
+    check('character independence, counts, duplicate labels, graph edges, read grants, private/deleted exclusion, exact character pagination, representative images, ACL fallback, edits and caps')
     # Exercise the real authorized inference-result API with a synthetic prediction.
     # Positive character fixtures are deterministic; real model inference is tested separately.
     sql(f"""INSERT INTO catalog.assets(id,owner_id,filename,mime_type,tags) VALUES
@@ -103,7 +126,8 @@ try:
     assert set(prediction['characters']).issubset(set(bob.call('GET', '/api/v1/assets/' + ids[7])[2]['characters']))
     assert alice.call('GET', '/api/v1/assets/' + ids[5])[2]['characters'] == []
     visible = set(bob.call('GET', '/api/v1/assets/' + ids[6])[2]['characters'])
-    assert set(full).issubset(visible) and set(prediction['characters']).issubset(visible)
+    assert set(full).issubset(visible)
+    assert set(prediction['characters']).issubset(set(duplicate_characters))
     assert sql(f"SELECT count(*) FROM catalog.wd14_character_results WHERE blob_id='{blob}'") == '1'
     # Manual edits and inference serialize on the Asset row, including the cap.
     with ThreadPoolExecutor(max_workers=2) as pool:

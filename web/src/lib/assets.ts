@@ -131,6 +131,7 @@ export function locationOf(asset: Asset) {
 
 export function renditionName(profile: string) {
   if (profile === 'thumbnail-v1') return 'サムネイル';
+  if (profile === 'character.icon-v1') return '代表画像 · WebP';
   if (profile === 'image.webp-v1') return '画像 · WebP';
   if (profile === 'video.mp4-v1') return '動画 · MP4';
   if (profile === 'audio.opus-v1') return '音声 · Opus';

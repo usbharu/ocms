@@ -56,7 +56,7 @@ func (s *Service) deliverBlobState(ctx context.Context, blob string, state contr
 		WHEN bool_or(status='failed') THEN 'failed'
 		WHEN count(*)>=CASE WHEN $2::boolean THEN 1 ELSE 2 END AND bool_and(status='completed') THEN 'ready'
 		ELSE 'processing' END
-		FROM media.processing_jobs WHERE source_blob_id=$1 AND NOT ($2::boolean AND job_type='embedding.generate')
+		FROM media.processing_jobs WHERE source_blob_id=$1 AND job_type<>'character.icon' AND NOT ($2::boolean AND job_type='embedding.generate')
 		GROUP BY source_blob_id`, blob, s.SemanticSearchDisabled).Scan(&state.Status)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err

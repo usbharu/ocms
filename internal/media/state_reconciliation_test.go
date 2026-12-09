@@ -111,3 +111,54 @@ func TestStateReconciliationDatabase(t *testing.T) {
 	}
 
 }
+
+func TestCharacterIconJobDoesNotChangeBlobStateDatabase(t *testing.T) {
+	dsn := os.Getenv("OCMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires disposable migrated OCMS_TEST_DATABASE_URL")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	blob := uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer exec(`DELETE FROM media.blob_state_outbox WHERE blob_id=$1`, blob)
+	defer exec(`DELETE FROM media.processing_jobs WHERE source_blob_id=$1`, blob)
+	exec(`INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type,status) VALUES
+		(gen_random_uuid(),$1,'media.process','completed'),
+		(gen_random_uuid(),$1,'tags.generate','completed'),
+		(gen_random_uuid(),$1,'character.icon','queued')`, blob)
+
+	deliveries := make(chan contracts.BlobProcessingState, 4)
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var state contracts.BlobProcessingState
+		if r.URL.Path != "/internal/blobs/"+blob+"/processing-state" || json.NewDecoder(r.Body).Decode(&state) != nil {
+			t.Error("invalid state notification")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		deliveries <- state
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer catalog.Close()
+	t.Setenv("INTERNAL_TOKEN", strings.Repeat("u", 32))
+	s := Service{DB: db, Catalog: catalog.URL, SemanticSearchDisabled: true}
+	if err := s.deliverBlobStates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state := <-deliveries
+	if state.Status != "ready" {
+		t.Fatalf("face job changed the Asset state: %+v", state)
+	}
+	if len(deliveries) != 0 {
+		t.Fatal("duplicate state notification")
+	}
+}

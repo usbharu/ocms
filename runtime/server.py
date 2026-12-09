@@ -129,6 +129,31 @@ def transcribe(item: Input, x_service_token: str | None = Header(default=None)):
         raise HTTPException(503, 'TRANSCRIPTION_FAILED') from None
 
 
+face_detector = None
+
+
+@app.post('/faces')
+def faces(item: Input, x_service_token: str | None = Header(default=None)):
+    authorize(x_service_token)
+    if item.kind != 'image':
+        raise HTTPException(400, 'INVALID_MODALITY')
+    global face_detector
+    try:
+        from PIL import Image
+        from face import FaceDetector, MODEL_ID as FACE_MODEL, REVISION as FACE_REVISION
+        with lock:
+            if face_detector is None:
+                face_detector = FaceDetector(INFERENCE_THREADS)
+            with Image.open(io.BytesIO(base64.b64decode(item.data, validate=True))) as image:
+                if image.width * image.height > 16_777_216:
+                    raise ValueError('image dimensions exceeded')
+                batches = face_detector.predict(image)
+            return {'faces': batches, 'model_id': FACE_MODEL, 'model_revision': FACE_REVISION}
+    except Exception as error:
+        logger.warning('face_detection_failed exception_type=%s', type(error).__name__)
+        raise HTTPException(503, 'FACE_DETECTION_FAILED') from None
+
+
 tagger = None
 
 

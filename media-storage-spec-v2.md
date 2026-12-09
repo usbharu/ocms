@@ -92,12 +92,12 @@ flowchart TB
 | サービス | 責務 | 保持しない責務 |
 |---|---|---|
 | **BFF / Auth** | OIDC Code Flow、セッションCookie、CSRF、フロントエンド向けAPI、内部への認証主体伝搬 | S3 I/O、暗号鍵操作 |
-| **Catalog Service** | 論理Asset、利用者別グループと所属、シリーズ構成・表示単位の集約、所有者・ACL、アップロード状態、AssetとBlobの参照、重複結果へのアクセス制御、Asset別メタデータの認可済み推薦候補 | 暗号化・復号、モデル推論 |
-| **Transfer Service** | マスターキー読み込み、DEK生成/ラップ、AES-CTR暗号化・復号、S3 I/O、SHA-256計算、HTTP Range、Blob登録 | OCR、全文検索 |
+| **Catalog Service** | 論理Asset、利用者別グループと所属、シリーズ構成・表示単位の集約、所有者・ACL、アップロード状態、AssetとBlobの参照、重複結果へのアクセス制御、Asset別メタデータの認可済み推薦候補、キャラクター代表画像の選定 | 暗号化・復号、モデル推論 |
+| **Transfer Service** | マスターキー読み込み、DEK生成/ラップ、AES-CTR暗号化・復号、S3 I/O、SHA-256計算、HTTP Range、Blob登録、代表画像の初回表示時の顔クロップJob依頼 | OCR、全文検索 |
 | **Search Service** | 全文・pHash・音声フィンガープリント・ベクトル検索、検索結果統合、関連コンテンツ・個人向け推薦の統合、抽選・キャッシュ・履歴・セッション、Catalog経由の一括認可 | 平文ファイル保存 |
 | **推薦エンジン** | 認可済みタグ・キャラクターのTF-IDF学習と類似度計算。Python Runtimeと同じイメージの独立プロセス | DB・S3接続、ACL判断、メディア推論モデルの読み込み |
-| **Media Worker** | EXIF、OCR、PDF本文抽出、ASR、再エンコード、サムネイル、知覚ハッシュ、Embedding生成、CL Tagger v2タグ集約 | ユーザー直接認証、マスターキー参照 |
-| **推論Runtime** | マルチモーダルEmbedding・ASR・CL Tagger v2一般タグ・キャラクター・レーティング推論API | 検索DB操作、ACL判断 |
+| **Media Worker** | EXIF、OCR、PDF本文抽出、ASR、再エンコード、サムネイル、知覚ハッシュ、Embedding生成、CL Tagger v2タグ集約、代表画像の顔クロップ生成 | ユーザー直接認証、マスターキー参照 |
+| **推論Runtime** | マルチモーダルEmbedding・ASR・CL Tagger v2一般タグ・キャラクター・レーティング推論API、アニメ顔検出API | 検索DB操作、ACL判断 |
 
 ### 3.2 通信ルール
 
@@ -149,7 +149,7 @@ erDiagram
 
 | Schema | 主なテーブル | 所有 |
 |---|---|---|
-| `catalog` | `principals`, `assets`, `asset_originals`, `grants`, `upload_sessions`, `outbox_events`, `asset_characters`, `wd14_results`, `wd14_character_results`, `wd14_rating_results`, `asset_favorites`, `content_groups`, `asset_groups`, `default_group_exclusions` | Catalog |
+| `catalog` | `principals`, `assets`, `asset_originals`, `grants`, `upload_sessions`, `outbox_events`, `asset_characters`, `character_icons`, `wd14_results`, `wd14_character_results`, `wd14_rating_results`, `asset_favorites`, `content_groups`, `asset_groups`, `default_group_exclusions` | Catalog |
 | `storage` | `blobs`, `upload_objects`, `upload_parts` | Transfer |
 | `media` | `renditions`, `processing_jobs` | Media Worker |
 | `search` | `passages`, `perceptual_hashes`, `audio_fingerprints`, `embeddings`, `recommendation_cache`, `recommendation_sessions`, `recommendation_history` | Search |
@@ -206,6 +206,15 @@ CREATE TABLE catalog.asset_favorites (
 );
 CREATE INDEX asset_favorites_recent ON catalog.asset_favorites
   (principal_id, created_at DESC, asset_id DESC);
+
+-- 全ユーザー共通のキャラクター代表画像。閲覧権限は読み取り時に解決する。
+CREATE TABLE catalog.character_icons (
+  name TEXT PRIMARY KEY CHECK (btrim(name) <> '' AND octet_length(name) <= 256),
+  asset_id UUID NOT NULL REFERENCES catalog.assets(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX character_icons_asset ON catalog.character_icons(asset_id);
 
 -- Asset -> オリジナルBlob。blob_idはTransfer所有スキーマの論理参照。
 CREATE TABLE catalog.asset_originals (
@@ -640,7 +649,17 @@ Workerは派生画像を `GET /internal/blobs/{sourceBlobId}/content?rendition={
 
 017は既存のAssetタグ・キャラクター・推論結果に残る空白を`_`へ置換し、正規化後に同名となる要素は先に現れたものを残して統合する。空のタグは削除する。完了済みJobの再実行や再推論は行わない。
 
-### 8.4 派生Blobの再利用
+018は `catalog.character_icons` と `character.icon` Job種別を追加する。既存キャラクターの代表画像はキャラクター一覧の初回表示時に選定し、顔クロップは代表画像の初回表示時にだけ生成する。既存画像の一括変換は行わない。
+
+### 8.4 キャラクター代表画像と顔クロップ
+
+キャラクター代表画像は `catalog.character_icons(name primary key, asset_id, created_at, updated_at)` に全ユーザー共通で保存する。`GET /api/v1/characters` は、キャラクター一覧の各要素に閲覧可能な代表画像の `icon_asset_id` を付ける。未選定・無効な行は、閲覧可能で未削除の画像Assetのうち、そのAssetのキャラクター数が1の画像を優先し、同段階ではキャラクター数が少ない順、`created_at` の降順、Asset IDの降順で選ぶ。選定結果は保存し、有効な保存値を新しい候補で置き換えない。保存先が削除・キャラクター剥がれ・一体型シリーズの構成画像化で無効な場合だけ再選定する。閲覧権限がない保存値は、その利用者にだけ閲覧可能な候補へフォールバックし、保存値を変更しない。`GET /api/v1/characters/icon?name=...` は1キャラクターの `icon_asset_id` を返す。
+
+代表画像の初回の `GET /api/v1/assets/{assetId}/preview?face=1` で `character.icon-v1` が存在しない場合、TransferはMediaの内部APIへ `character.icon` Jobを1回だけ依頼する。Media Workerは元画像から512pxの検出フレームを作り、Runtimeの `POST /faces` で `deepghs/anime_face_detection` の `face_detect_v1.4_n`（リビジョン `784dc4c0bb692351ddcdbe6131a050b17d3025d5`、MIT、約12MB）を実行する。検出した最大面積の顔を中心に、顔領域の約2.6倍の正方形を、透過部分を白背景へ合成した256×256 WebPへ変換し、`character.icon-v1` として保存する。顔が検出できない場合と処理失敗時は生成せず、通常の `thumbnail.display-v1` / `thumbnail-v1` へフォールバックする。対象は代表画像として表示されたBlobだけで、全画像の一括処理は行わない。`character.icon` はAssetの処理状態の集約対象外とし、既存の最大4回の再試行とリースを使用する。初回表示は通常のプレビューになり、生成後の再読み込みで顔クロップへ切り替わる。
+
+この顔検出は誰の顔かを識別しない。複数キャラクターの画像では、最大面積の顔が対象キャラクターと一致する保証はない。
+
+### 8.5 派生Blobの再利用
 
 同じ元Blobと`profile_id + profile_version + encoder_version`に対する変換は原則1回のみ実施する。生成物は独立したBlobとして暗号化してS3に保存し、`media.renditions`で元Blobに関連付ける。派生BlobもSHA-256重複排除の対象とする。
 
@@ -709,14 +728,15 @@ Workerはジョブ入力をTransferから復号取得する。FFmpegのシーク
 | `GET` | `/api/v1/uploads/{uploadId}/parts` | 受信済み部分と固定部分サイズ・状態 |
 | `PUT` | `/api/v1/uploads/{uploadId}/parts/{part}` | 0始まりの部分送信・冪等再送 |
 | `POST` | `/api/v1/uploads/{uploadId}/complete` | 全部分を結合して保存完了 |
-| `GET` | `/api/v1/characters` | 閲覧可能なキャラクターの一覧・件数・共起 |
+| `GET` | `/api/v1/characters` | 閲覧可能なキャラクターの一覧・件数・共起・代表画像 |
+| `GET` | `/api/v1/characters/icon?name={characterName}` | 1キャラクターの代表画像（未選定は空） |
 | `GET` | `/api/v1/assets` | Asset一覧・フィルタ |
 | `GET` | `/api/v1/assets/{assetId}` | 詳細、処理状態、自分のお気に入り状態 |
 | `PUT` | `/api/v1/assets/{assetId}/favorite` | 自分のお気に入りへ登録（閲覧権限、204） |
 | `DELETE` | `/api/v1/assets/{assetId}/favorite` | 自分のお気に入りを解除（閲覧権限、204） |
 | `GET` | `/api/v1/assets/{assetId}/content` | 元ファイルの復号配信（Range可） |
 | `HEAD` | `/api/v1/assets/{assetId}/content` | サイズ/MIME/Range情報 |
-| `GET` | `/api/v1/assets/{assetId}/preview` | プレビュー。PDFの `page` はページ番号、`thumbnail=1` は一覧用WebPを優先し、未生成ならPNGへフォールバック |
+| `GET` | `/api/v1/assets/{assetId}/preview` | プレビュー。PDFの `page` はページ番号、`thumbnail=1` は一覧用WebP、`face=1` は代表画像用の顔クロップを優先し、未生成なら通常のプレビューへフォールバック |
 | `GET` | `/api/v1/tags?q={tagName}` | 認可済みAssetのタグ・被リンク数・共起グラフ |
 | `PATCH` | `/api/v1/assets/{assetId}` | ファイル名/タグ等更新 |
 | `DELETE` | `/api/v1/assets/{assetId}` | 論理削除 |
@@ -745,7 +765,7 @@ Asset応答の `rating` は `general`・`sensitive`・`questionable`・`explicit
 
 一覧・完全一致・知覚類似・推薦のGET APIは `ratings=general,sensitive` のようなカンマ区切り条件を受け付け、`POST /api/v1/search` は同名の文字列配列を受け付ける。省略・JSONのnullは全段階、空文字列・空配列は0件とする。不正値は400で拒否する。Catalogの認可を保ち、件数・結果上限・ページ分割の前にAsset単位で条件を適用する。タグ・キャラクター・種類の条件とはANDで結合する。
 
-キャラクター一覧API `GET /api/v1/characters?q=...&sort=...` は `{characters: [{name, asset_count}], links: [{source, target, asset_count}], total}` を返す。検索・ACL・件数・共起・上限・並べ替えはタグ一覧と同じ規則で、キャラクターの関連テーブルだけを集計する。Asset応答には独立した `characters: ["character_name"]` を含める。`PATCH /api/v1/assets/{assetId}` の `characters` はそのAssetのキャラクター全件を置き換え、省略時は保持する。空配列で全件削除する。Asset一覧の `character` は完全一致条件で、`tag` と併用時は両方に一致するAssetだけを返す。
+キャラクター一覧API `GET /api/v1/characters?q=...&sort=...` は `{characters: [{name, asset_count, icon_asset_id?}], links: [{source, target, asset_count}], total}` を返す。検索・ACL・件数・共起・上限・並べ替えはタグ一覧と同じ規則で、キャラクターの関連テーブルだけを集計する。`icon_asset_id` は閲覧可能な代表画像がない場合に省略する。`GET /api/v1/characters/icon?name=...` は `{icon_asset_id?}` を返し、未認証は401、`name` の欠落・空・256バイト超・重複は400とする。Asset応答には独立した `characters: ["character_name"]` を含める。`PATCH /api/v1/assets/{assetId}` の `characters` はそのAssetのキャラクター全件を置き換え、省略時は保持する。空配列で全件削除する。Asset一覧の `character` は完全一致条件で、`tag` と併用時は両方に一致するAssetだけを返す。
 
 タグ一覧API `GET /api/v1/tags` は `q` によるタグ名の大文字小文字を区別しない部分一致検索と、`sort`（`count`・`added_desc`・`added_asc`、既定 `count`）を受け付ける。Catalogが閲覧可能かつ未削除のAssetだけを集計し、同じAsset内の重複タグは1件として数える。空白だけのタグは除外し、その他のタグ名は保存値のまま区別する。被リンク数はタグが付いたAsset数とする。ACLを適用した後にAsset単位で集計し、読み取り時のBlob横断統合は行わない。
 
@@ -967,9 +987,9 @@ Upload Session作成時の任意の `group_id` は、省略またはdefaultな�
 
 - ファイル詳細の「関連コンテンツ」から比較元のサムネイル・名前と戻る操作を持つ画面を開く。推薦は関連性で分けず、評価順の詳細グリッドに評価値（小数1桁）と共通キャラクター・共通タグ・見た目や音の類似理由を表示する。評価値は確率ではない。200件単位のページ移動と種類フィルターを提供し、取得結果内で全画面閲覧と連続探索を行う。戻る操作で前の比較元・ページ・選択を復元し、最初の画面では元のライブラリ条件と選択へ戻る。読み込み・空・失敗と再試行・類似解析待ちを区別する。
 - 共通ヘッダーにOCMS、ライブラリ・タグ・キャラクターの切り替え、画面の操作、ログアウトを一段で配置する。本文に切り替え行や同名の見出し行を重ねない。ページのh1は読み上げ用に維持する。ライブラリのアップロードはヘッダーから実行する。
-- キャラクター画面はタグ画面と同じ一覧・検索・ワードクラウド・共起グラフを提供し、キャラクター専用APIから取得する。詳細ではタグと別の欄でキャラクターを追加・削除する。キャラクター名からライブラリのキャラクター完全一致フィルターへ移動できる。
+- キャラクター画面はタグ画面と同じ一覧・検索・ワードクラウド・共起グラフを提供し、キャラクター専用APIから取得する。一覧には代表画像を表示し、代表画像があるキャラクターは頭文字のプレースホルダーに代えて円形の画像を使う。代表画像はライブラリのキャラクター完全一致フィルター見出しと共起グラフのノードにも表示する。顔クロップは代表画像の初回表示時に非同期で生成し、未生成・読み込み失敗時は通常のプレビューまたはプレースホルダーを使う。詳細ではタグと別の欄でキャラクターを追加・削除する。キャラクター名からライブラリのキャラクター完全一致フィルターへ移動できる。
 - タグ画面でタグ名の検索、件数付き一覧、ワードクラウド、共起グラフを切り替える。一覧は被リンク順とAsset追加順を切り替えられる。ワードクラウドの配置にd3-cloud、グラフの配置・描画にCytoscape.jsを使い、可視化は遅延読み込みする。クラウドの文字とグラフの円は被リンク数に応じて大きくし、グラフの線幅は共起件数に応じて変える。グラフはタグ選択による関連の強調、拡大・縮小・ドラッグ・タッチ操作に対応する。クラウドで配置できないタグは一覧へ誘導し、キーボード操作用のタグ選択とファイル表示を用意する。タグからライブラリの完全一致フィルターへ移動でき、解除・種類変更・ページ移動を利用できる。
-- グラフの配置はcytoscape-colaに任せ、ノードとラベルの境界を含めて重なりを避ける。被リンクが多いタグを大きく、少ないタグを小さく表示し、継続シミュレーションでドラッグに周囲が追従する。縮小時の小さなラベルは隠し、ホバー・選択時に表示する。タグ選択で関連を強調し、必要なら読みやすい倍率へ寄る。手動ズーム・パンは配置の更新で上書きしない。再配置、動きの停止・再開を提供し、画面外・アンマウント時はシミュレーションを停止する。動きを減らす設定では初期配置をアニメーションせず、その後も明示的に再開するまで静止する。
+- グラフの配置はcytoscape-colaに任せ、ノードとラベルの境界を含めて重なりを避ける。被リンクが多いタグを大きく、少ないタグを小さく表示し、継続シミュレーションでドラッグに周囲が追従する。縮小時の小さなラベルは隠し、ホバー・選択時に表示する。キャラクターのノードは代表画像がある場合に `preview?face=1` の画像を円形に表示し、読み込み失敗時は従来の円へフォールバックする。タグ選択で関連を強調し、必要なら読みやすい倍率へ寄る。手動ズーム・パンは配置の更新で上書きしない。再配置、動きの停止・再開を提供し、画面外・アンマウント時はシミュレーションを停止する。動きを減らす設定では初期配置をアニメーションせず、その後も明示的に再開するまで静止する。
 - ライブラリの詳細パネルではタグ名・キャラクター名のクリック・キーボード操作で、それぞれの完全一致フィルターへ移動する。検索語・種類・比較条件を解除して先頭ページを表示し、詳細パネルを閉じる。タグ名・キャラクター名と削除ボタンは独立させ、保存中はどちらも無効化する。
 - TypeScript + React SPAでログイン、アップロード、ファイル一覧/詳細、プレビュー、タグ編集、検索を提供する。
 - 一覧は1ページ200件とし、前後のページ移動と表示範囲・件数を表示する。通常一覧はAPIからページ単位で取得し、検索・比較は取得済み結果をページ分割する。検索・比較APIの既存の結果上限は維持する。検索・種類・比較元の変更時は先頭ページへ戻す。ライブラリ・グループ・タグ／キャラクター絞り込み・お気に入りの一覧には、追加日時と更新日時の新しい順・古い順を選ぶ並べ替えを設ける。お気に入りの既定は登録が新しい順とし、検索・類似・完全一致・おすすめは関連度順のため並べ替えを表示しない。並べ替えの変更時は先頭ページへ戻し、`sort` としてURLと履歴に保持する。
@@ -1058,6 +1078,7 @@ SPAのナビゲーションはライブラリ・シリーズ・タグ・キャ�
 | AC-17 | 障害復旧 | S3/DB障害、Job再実行、孤立オブジェクト回収が動作 |
 | AC-18 | 秘密情報の非出力 | ログ/Trace/API応答にKEK/DEK/トークンが出力されない |
 | AC-19 | 自動タグ | 画像・動画・PDFにCL Tagger v2の一般タグと独立したキャラクターメタデータを付与し、手動編集・重複再利用・ACL分離を保つ |
+| AC-20 | キャラクター代表画像 | 代表画像を自動選定して一覧・検索見出し・共起グラフに表示し、有効な保存値を維持する。代表画像の初回表示時だけ顔クロップJobを作成し、顔なし・失敗時は通常のプレビューへフォールバックする。保存値の閲覧権限がない利用者には閲覧可能な候補を表示し、保存値を変更しない |
 | AC-20 | 関連コンテンツ | キャラクター・タグ・知覚類似の固定重みで推薦し、完全一致除外・Asset別メタデータ・ACL・理由表示・探索からの復帰を保つ |
 | AC-21 | お気に入り | ユーザー別・Asset別に永続保存し、共有・ACL分離、3表示と詳細の状態同期、お気に入り内検索、登録順とページングが動作する |
 | AC-22 | コンテンツレーティング | CL Tagger v2のレーティングを独立保存し、自動判定・手動設定保持・各段階の検索切替・3表示のR-18表示・ACL分離を保つ |

@@ -259,6 +259,30 @@ main {
   color: var(--secondary-foreground);
   font-weight: 600;
 }
+.character-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+}
+.character-icon img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.character-icon-fallback {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
 .result-heading {
   display: flex;
   align-items: baseline;
@@ -269,7 +293,18 @@ main {
   min-height: 48px;
 }
 .result-heading h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   overflow-wrap: anywhere;
+}
+.result-heading h2 .character-icon {
+  inline-size: 28px;
+  block-size: 28px;
+}
+.result-heading h2 .character-icon-fallback {
+  font-size: 12px;
 }
 .result-heading .text-button {
   font-size: 12px;
@@ -1354,6 +1389,7 @@ summary .count {
 }
 .tag-list button {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 24px;
   width: 100%;
@@ -1365,11 +1401,17 @@ summary .count {
   cursor: pointer;
   color: inherit;
 }
-.tag-list button span:first-child {
+.tag-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.tag-main > span:last-child {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.tag-list button span:last-child {
+.tag-list button > span:last-child {
   white-space: nowrap;
 }
 .tag-list button:hover {

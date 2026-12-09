@@ -37,7 +37,7 @@ import subprocess
 subprocess.run([sys.executable, '-c',
     "import recommendation_server,sys; assert recommendation_server.health()['status']=='ok'; "
     "assert 'embedding_onnx' not in sys.modules; assert 'whisper_onnx' not in sys.modules; "
-    "assert 'tagger' not in sys.modules"], check=True)
+    "assert 'tagger' not in sys.modules; assert 'face' not in sys.modules"], check=True)
 from recommendation_engine import recommend
 assert recommend([{'asset_id': 'f', 'tags': ['x'], 'is_favorite': True},
                   {'asset_id': 'c', 'tags': ['x']}])['candidates'][0]['asset_id'] == 'c'

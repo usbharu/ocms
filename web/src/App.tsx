@@ -26,6 +26,7 @@ import { SearchForm } from './components/library/SearchForm';
 import { SeriesAssetViewer } from './components/library/SeriesAssetViewer';
 import { UploadControl } from './components/library/UploadControl';
 import { UploadProgress } from './components/library/UploadProgress';
+import { CharacterIcon } from './components/tags/CharacterIcon';
 import { Button } from './components/ui/button';
 import { NativeSelect } from './components/ui/native-select';
 import {
@@ -138,6 +139,7 @@ export function App() {
   });
   const sectionRef = useRef(section);
   const [me, setMe] = useState<Me | null>(null);
+  const [characterIcon, setCharacterIcon] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dev, setDev] = useState(false);
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -419,6 +421,31 @@ export function App() {
       window.removeEventListener('pageshow', restore);
     };
   }, []);
+  const principal = me?.principal_id;
+  useEffect(() => {
+    const character = context.character;
+    if (!character || !principal) {
+      setCharacterIcon(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetch(
+      `/api/v1/characters/icon?name=${encodeURIComponent(character)}`,
+      {
+        signal: controller.signal,
+        cache: 'no-store',
+      },
+    )
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { icon_asset_id?: string } | null) => {
+        if (!controller.signal.aborted)
+          setCharacterIcon(data?.icon_asset_id ?? null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCharacterIcon(null);
+      });
+    return () => controller.abort();
+  }, [context.character, principal]);
   const liveSnapshot = useRef<ExplorationSnapshot>({
     assets,
     page,
@@ -1569,6 +1596,12 @@ export function App() {
                 </fieldset>
                 <div className="result-heading" aria-live="polite">
                   <h2>
+                    {context.character && characterIcon && (
+                      <CharacterIcon
+                        assetId={characterIcon}
+                        name={context.character}
+                      />
+                    )}
                     {personal
                       ? 'おすすめ'
                       : context.source
