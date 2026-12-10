@@ -2,8 +2,11 @@ import type { Preview } from '@storybook/react-vite';
 import { setupWorker } from 'msw/browser';
 import { mswLoader } from 'msw-storybook-addon/csf3';
 import { MemoryRouter } from 'react-router';
+import { initTheme } from '../src/lib/theme';
 import { mediaHandlers } from '../src/stories/fixtures';
 import '../src/style.css';
+
+initTheme();
 
 const preview: Preview = {
   tags: ['autodocs'],

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { prefetchPage } from '../../lib/pageModules';
 import { Button } from '../ui/button';
+import { ThemeToggle } from './ThemeToggle';
 
 export function AppHeader({
   authenticated,
@@ -81,19 +82,22 @@ export function AppHeader({
           ))}
         </nav>
       )}
-      {authenticated && (
-        <div className="header-actions">
-          {children}
-          <Button
-            variant="ghost"
-            type="button"
-            className="quiet"
-            onClick={onLogout}
-          >
-            ログアウト
-          </Button>
-        </div>
-      )}
+      <div className="header-actions">
+        {authenticated && (
+          <>
+            {children}
+            <Button
+              variant="ghost"
+              type="button"
+              className="quiet"
+              onClick={onLogout}
+            >
+              ログアウト
+            </Button>
+          </>
+        )}
+        <ThemeToggle />
+      </div>
     </header>
   );
 }
