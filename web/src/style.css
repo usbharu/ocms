@@ -2170,6 +2170,7 @@ summary::marker {
   border: 0;
   background: var(--color-viewer-bg);
   color: var(--color-viewer-ink);
+  color-scheme: dark;
 }
 
 .asset-viewer[open] {
@@ -2700,4 +2701,49 @@ summary::marker {
     position: absolute;
     inset: calc(-1 * var(--space-2xs));
   }
+}
+
+/* Theme: system / light / dark ------------------------------------------ */
+.theme-switch {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.header-actions .theme-switch .ui-button {
+  width: var(--space-2xl);
+  height: var(--space-2xl);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 -2px transparent;
+  color: var(--color-muted);
+}
+
+.header-actions .theme-switch .ui-button:hover {
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+
+.header-actions .theme-switch .ui-button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: inset 0 -2px var(--color-brand);
+  color: var(--color-ink);
+}
+
+.theme-switch svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Theme changes should not animate through a partially updated palette. */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none;
 }

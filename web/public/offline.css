@@ -1,7 +1,8 @@
 :root {
+  color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  color: #24312b;
-  background: #f5f6f5;
+  color: light-dark(oklch(23% 0.022 158), oklch(94% 0.006 150));
+  background: light-dark(oklch(96.8% 0.008 150), oklch(18% 0.012 158));
 }
 body {
   margin: 0;
@@ -12,7 +13,7 @@ main {
   padding: 1.5rem;
 }
 .brand {
-  color: #15803d;
+  color: light-dark(#15803d, #4ade80);
   font-weight: 700;
 }
 h1 {
@@ -25,11 +26,11 @@ a {
   display: inline-block;
   padding: 0.75rem 1rem;
   border-radius: 0.5rem;
-  background: #15803d;
-  color: white;
+  background: light-dark(#15803d, #4ade80);
+  color: light-dark(#ffffff, #06220f);
   text-decoration: none;
 }
 a:focus-visible {
-  outline: 3px solid #24312b;
+  outline: 3px solid light-dark(oklch(23% 0.022 158), oklch(94% 0.006 150));
   outline-offset: 4px;
 }

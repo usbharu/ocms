@@ -3,6 +3,8 @@
  * Brand values are read from the app icon and the pre-flight palette.
  */
 :root {
+  color-scheme: light dark;
+
   /* Spacing: 4px scale, plus 2px optical minimum */
   --space-3xs: 2px;
   --space-2xs: 4px;
@@ -35,23 +37,23 @@
   --display-weight: 600;
 
   /* Colour: cool green-grey paper, pine ink, brand green as the only signal */
-  --color-paper: oklch(96.8% 0.008 150);
-  --color-paper-2: oklch(99% 0.004 150);
-  --color-paper-3: oklch(93% 0.012 150);
-  --color-ink: oklch(23% 0.022 158);
-  --color-ink-2: oklch(35% 0.018 158);
-  --color-muted: oklch(48% 0.016 158);
-  --color-rule: oklch(86% 0.014 150);
-  --color-rule-strong: oklch(76% 0.018 150);
-  --color-brand: #15803d;
-  --color-brand-strong: #0e5b2b;
-  --color-brand-ink: #ffffff;
+  --color-paper: light-dark(oklch(96.8% 0.008 150), oklch(18% 0.012 158));
+  --color-paper-2: light-dark(oklch(99% 0.004 150), oklch(22% 0.014 158));
+  --color-paper-3: light-dark(oklch(93% 0.012 150), oklch(26% 0.016 158));
+  --color-ink: light-dark(oklch(23% 0.022 158), oklch(94% 0.006 150));
+  --color-ink-2: light-dark(oklch(35% 0.018 158), oklch(80% 0.01 150));
+  --color-muted: light-dark(oklch(48% 0.016 158), oklch(68% 0.012 150));
+  --color-rule: light-dark(oklch(86% 0.014 150), oklch(34% 0.014 150));
+  --color-rule-strong: light-dark(oklch(76% 0.018 150), oklch(46% 0.018 150));
+  --color-brand: light-dark(#15803d, #4ade80);
+  --color-brand-strong: light-dark(#0e5b2b, #86efac);
+  --color-brand-ink: light-dark(#ffffff, #06220f);
   --color-favorite: #eab308;
-  --color-danger: oklch(52% 0.19 27);
-  --color-danger-soft: oklch(95% 0.02 27);
-  --color-warning: oklch(48% 0.12 75);
-  --color-warning-soft: oklch(96% 0.03 85);
-  --color-focus: oklch(42% 0.13 155);
+  --color-danger: light-dark(oklch(52% 0.19 27), oklch(72% 0.16 27));
+  --color-danger-soft: light-dark(oklch(95% 0.02 27), oklch(28% 0.05 27));
+  --color-warning: light-dark(oklch(48% 0.12 75), oklch(80% 0.13 75));
+  --color-warning-soft: light-dark(oklch(96% 0.03 85), oklch(28% 0.05 85));
+  --color-focus: light-dark(oklch(42% 0.13 155), oklch(78% 0.14 150));
   --color-viewer-bg: oklch(17% 0.012 158);
   --color-viewer-surface: oklch(22% 0.014 158);
   --color-viewer-ink: oklch(94% 0.006 150);
@@ -120,6 +122,15 @@
   --z-modal: 400;
   --z-toast: 500;
   --z-tooltip: 600;
+}
+
+/* An explicit choice overrides the operating system preference. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @media (max-width: 68.75rem) {

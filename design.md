@@ -6,11 +6,13 @@ The locked system for the OCMS media library. Every screen reads it; change it o
 - Genre: modern-minimal
 - Shape of the first page: app screen, not a marketing page
 - Theme: brand (the nested-diamond mark and the green primary, read from `web/public/icons/icon-192.png` and `web/src/style.css`)
-- Axes: light/grotesk-sans/chromatic-green · posture: restrained
+- Axes: system light/dark (with an explicit light/dark override) / grotesk-sans / chromatic-green · posture: restrained
 - Idea: an archive workbench where every file is a numbered frame on a contact sheet and the representative face is the character's frame.
 
 ## Tokens
-`web/src/tokens.css` is the source of truth. The roles:
+`web/src/tokens.css` is the source of truth. Colour roles are declared once with
+`light-dark()` so the same token names resolve for the system preference and for
+an explicit theme choice. The roles:
 ```css
 :root {
   --color-paper: oklch(96.8% 0.008 150); --color-paper-2: oklch(99% 0.004 150); --color-paper-3: oklch(93% 0.012 150);
@@ -33,13 +35,19 @@ The spacing scale (4px), the fixed app type scale, the easings and the durations
 - Character: calm. One 1.2s loading rule on a busy collection; hover and press at 120ms on background, colour and transform only.
 - No entrance reveals. Under reduced motion the loading rule is a still bar.
 
+## Theme
+The product follows `prefers-color-scheme` by default. The header switch offers
+system / light / dark; the choice is stored in `localStorage` under `ocms.theme`
+and applied as `data-theme` on `<html>`. The viewer stays dark in both themes.
+
 ## Screens
-- A single top bar: nested-diamond mark, seven underlined workspace tabs, upload and logout at the edge. No sidebar.
+- A single top bar: nested-diamond mark, seven underlined workspace tabs, theme
+  switch, upload and logout at the edge. No sidebar.
 - Collection screen: query line, kind tabs, rating row, numbered contact sheet (list, grid, detailed grid), inspector panel on the right.
 - Detail inspector: preview, metadata, groups, fold-open processing and renditions.
 - Tags and characters: search, three views (list, word cloud, graph), the face crop carried into list and graph.
 - Groups, series and recommendations use the same table, frame and form language.
-- Viewer: deep pine ground, framed media, compact control groups; the only dark surface in the product.
+- Viewer: deep pine ground, framed media, compact control groups; it is the only always-dark surface in the product.
 
 ## Exports
 `web/src/tokens.css` in this project. Tailwind and shadcn variables are aliased from it in `web/src/style.css`.

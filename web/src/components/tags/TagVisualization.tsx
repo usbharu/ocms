@@ -2,6 +2,7 @@ import cytoscape, { type Core, type Layouts } from 'cytoscape';
 import cola from 'cytoscape-cola';
 import cloud from 'd3-cloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useResolvedTheme } from '../../lib/theme';
 import { Button } from '../ui/button';
 import { NativeSelect } from '../ui/native-select';
 import type { Tag, TagData } from './TagsPage';
@@ -9,6 +10,109 @@ import type { Tag, TagData } from './TagsPage';
 cytoscape.use(cola);
 
 type Word = cloud.Word & { text: string; count: number };
+
+type GraphColors = {
+  paper2: string;
+  paper3: string;
+  ink2: string;
+  ruleStrong: string;
+  brand: string;
+  body: string;
+};
+
+// Cytoscape draws to canvas and cannot resolve CSS custom properties. Read the
+// resolved design tokens through a canvas so the graph follows both the system
+// preference and an explicit theme choice.
+function readGraphColors(): GraphColors {
+  const token = (name: string) =>
+    getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const color = (name: string) => {
+    const raw = token(name);
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext('2d');
+    if (!context) return raw;
+    context.fillStyle = raw;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    return a === 255
+      ? `rgb(${r}, ${g}, ${b})`
+      : `rgba(${r}, ${g}, ${b}, ${a / 255})`;
+  };
+  return {
+    paper2: color('--color-paper-2'),
+    paper3: color('--color-paper-3'),
+    ink2: color('--color-ink-2'),
+    ruleStrong: color('--color-rule-strong'),
+    brand: color('--color-brand'),
+    body: token('--font-body'),
+  };
+}
+
+function graphStyle(colors: GraphColors): cytoscape.StylesheetJsonBlock[] {
+  return [
+    {
+      selector: 'node',
+      style: {
+        width: 'data(diameter)',
+        height: 'data(diameter)',
+        label: 'data(label)',
+        'background-color': colors.paper3,
+        'border-color': colors.ruleStrong,
+        'border-width': 1,
+        color: colors.ink2,
+        'font-family': colors.body,
+        'font-size': 12,
+        'min-zoomed-font-size': 8,
+        'text-wrap': 'wrap',
+        'text-valign': 'bottom',
+        'text-margin-y': 8,
+        'text-max-width': '120px',
+        'text-background-color': colors.paper2,
+        'text-background-opacity': 0.86,
+        'text-background-padding': '3px',
+      },
+    },
+    {
+      selector: 'edge',
+      style: {
+        width: 'data(weight)',
+        'line-color': colors.ruleStrong,
+        'curve-style': 'bezier',
+        opacity: 0.4,
+      },
+    },
+    {
+      selector: 'node[icon]',
+      style: {
+        'background-image': 'data(icon)',
+        'background-fit': 'cover',
+        'background-image-opacity': 1,
+        'background-color': colors.paper3,
+      },
+    },
+    { selector: '.dimmed', style: { opacity: 0.12 } },
+    {
+      selector: 'node.highlighted',
+      style: {
+        label: 'data(name)',
+        opacity: 1,
+        'min-zoomed-font-size': 0,
+        'font-weight': 'bold',
+        'z-index': 999,
+      },
+    },
+    {
+      selector: ':selected',
+      style: {
+        'background-color': colors.brand,
+        'border-color': colors.brand,
+        'border-width': 3,
+      },
+    },
+  ];
+}
 
 function WordCloud({
   tags,
@@ -143,6 +247,7 @@ export default function TagVisualization({
   );
   const [zoom, setZoom] = useState(100);
   const [selected, setSelected] = useState('');
+  const resolvedTheme = useResolvedTheme();
   // The API selects graph nodes by backlink count and C collation. Mirror that
   // here even when the list itself is ordered by Asset addition.
   const graphTags = useMemo(
@@ -163,31 +268,6 @@ export default function TagVisualization({
   ).length;
   useEffect(() => {
     if (view !== 'graph' || !container.current) return;
-    const token = (name: string) =>
-      getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    const color = (name: string) => {
-      const raw = token(name);
-      const canvas = document.createElement('canvas');
-      canvas.width = 1;
-      canvas.height = 1;
-      const context = canvas.getContext('2d');
-      if (!context) return raw;
-      context.fillStyle = raw;
-      context.fillRect(0, 0, 1, 1);
-      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-      return a === 255
-        ? `rgb(${r}, ${g}, ${b})`
-        : `rgba(${r}, ${g}, ${b}, ${a / 255})`;
-    };
-    const colors = {
-      paper2: color('--color-paper-2'),
-      paper3: color('--color-paper-3'),
-      ink2: color('--color-ink-2'),
-      rule: color('--color-rule'),
-      ruleStrong: color('--color-rule-strong'),
-      brand: color('--color-brand'),
-      body: token('--font-body'),
-    };
     const ids = new Map(graphTags.map((tag, i) => [tag.name, `tag-${i}`]));
     const max = Math.max(1, ...graphTags.map((tag) => tag.asset_count));
     const cy = cytoscape({
@@ -219,67 +299,7 @@ export default function TagVisualization({
             },
           })),
       ],
-      style: [
-        {
-          selector: 'node',
-          style: {
-            width: 'data(diameter)',
-            height: 'data(diameter)',
-            label: 'data(label)',
-            'background-color': colors.paper3,
-            'border-color': colors.ruleStrong,
-            'border-width': 1,
-            color: colors.ink2,
-            'font-family': colors.body,
-            'font-size': 12,
-            'min-zoomed-font-size': 8,
-            'text-wrap': 'wrap',
-            'text-valign': 'bottom',
-            'text-margin-y': 8,
-            'text-max-width': '120px',
-            'text-background-color': colors.paper2,
-            'text-background-opacity': 0.86,
-            'text-background-padding': '3px',
-          },
-        },
-        {
-          selector: 'edge',
-          style: {
-            width: 'data(weight)',
-            'line-color': colors.ruleStrong,
-            'curve-style': 'bezier',
-            opacity: 0.4,
-          },
-        },
-        {
-          selector: 'node[icon]',
-          style: {
-            'background-image': 'data(icon)',
-            'background-fit': 'cover',
-            'background-image-opacity': 1,
-            'background-color': colors.paper3,
-          },
-        },
-        { selector: '.dimmed', style: { opacity: 0.12 } },
-        {
-          selector: 'node.highlighted',
-          style: {
-            label: 'data(name)',
-            opacity: 1,
-            'min-zoomed-font-size': 0,
-            'font-weight': 'bold',
-            'z-index': 999,
-          },
-        },
-        {
-          selector: ':selected',
-          style: {
-            'background-color': colors.brand,
-            'border-color': colors.brand,
-            'border-width': 3,
-          },
-        },
-      ],
+      style: graphStyle(readGraphColors()),
       layout: { name: 'circle', fit: false, spacingFactor: 1.8 },
       minZoom: 0.1,
       maxZoom: 4,
@@ -403,6 +423,12 @@ export default function TagVisualization({
       cy.destroy();
     };
   }, [data, view, graphTags]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-read the resolved design tokens when the theme changes.
+  useEffect(() => {
+    const cy = graph.current;
+    if (!cy) return;
+    cy.style(graphStyle(readGraphColors()));
+  }, [resolvedTheme]);
   useEffect(() => {
     const cy = graph.current;
     if (!cy) return;
