@@ -1,4 +1,4 @@
-FROM groonga/pgroonga:4.1.0-alpine-17
+FROM groonga/pgroonga:4.1.1-alpine-17
 RUN apk add --no-cache --virtual .vector-build build-base wget \
  && wget -qO /tmp/vector.tar.gz https://github.com/pgvector/pgvector/archive/refs/tags/v0.8.7.tar.gz \
  && tar -xzf /tmp/vector.tar.gz -C /tmp \
