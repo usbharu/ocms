@@ -104,6 +104,9 @@ func requiredBearerScope(method, path string) (string, bool) {
 	if path == "/api/v1/me" && method == http.MethodGet {
 		return "", true
 	}
+	if path == "/api/v1/groups" && method == http.MethodGet {
+		return uploadScope, true
+	}
 	if path == "/api/v1/uploads" || strings.HasPrefix(path, "/api/v1/uploads/") {
 		return uploadScope, true
 	}

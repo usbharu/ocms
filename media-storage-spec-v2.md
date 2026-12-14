@@ -541,7 +541,7 @@ bfcacheを妨げるunloadハンドラーは登録しない。pageshowのpersiste
 
 - ブラウザ拡張機能などの外部クライアントは、SPA用Confidential Clientとは別のPublic Clientとして同じOIDCプロバイダーへ登録し、Authorization Code FlowとPKCE（S256）を使う。クライアントシークレットは配布せず、リダイレクトURIは拡張機能のIDに固定した拡張機能専用URL（`chrome.identity.getRedirectURL`等）とする。
 - 外部クライアントはAPIのリソースURI（`OIDC_API_AUDIENCE`）をaudienceとし、必要なスコープを付与されたJWTアクセストークンを取得する。BFFは`Authorization: Bearer`をプロバイダーのJWKSで検証し、署名・issuer・audience・有効期限を確認する。IDトークンや別audienceのトークンは受け付けない。
-- 外部アクセストークンは `uploads:write` スコープでアップロードAPI（`POST /api/v1/uploads`、`GET /api/v1/uploads/{uploadId}`、`GET /api/v1/uploads/{uploadId}/parts`、`PUT /api/v1/uploads/{uploadId}/content`、`PUT /api/v1/uploads/{uploadId}/parts/{part}`、`POST /api/v1/uploads/{uploadId}/complete`）だけを利用できる。`GET /api/v1/me` はスコープなしで主体と付与スコープを返す。それ以外のルートとスコープ不足は403とし、`WWW-Authenticate: Bearer`で理由を示す。
+- 外部アクセストークンは `uploads:write` スコープでアップロードAPI（`POST /api/v1/uploads`、`GET /api/v1/uploads/{uploadId}`、`GET /api/v1/uploads/{uploadId}/parts`、`PUT /api/v1/uploads/{uploadId}/content`、`PUT /api/v1/uploads/{uploadId}/parts/{part}`、`POST /api/v1/uploads/{uploadId}/complete`）と、アップロード先選択のための `GET /api/v1/groups` だけを利用できる。`POST /api/v1/uploads` は任意の `group_id` を受け付け、§10.6の所属規則に従う。`GET /api/v1/me` はスコープなしで主体と付与スコープを返す。それ以外のルートとスコープ不足は403とし、`WWW-Authenticate: Bearer`で理由を示す。
 - Bearer認証はCSRFトークンとCookieを使わない。Bearerが付いている要求はCookieへフォールバックせず、Bearerが不正なら401とする。外部トークンの主体も `(iss, sub)` をセッションと同じCatalogのprincipalへ写像し、Upload Sessionの所有者確認・Asset ACL・期限検査はCatalogの既存認可を通す。
 - BFFはアクセストークンとリフレッシュトークンを保存しない。長寿命の利用ではプロバイダーのリフレッシュトークンローテーションを使い、トークン値をログ・Trace・エラー応答へ出さない。
 - ブラウザ拡張機能のoriginからのCORSは `CORS_ALLOWED_ORIGINS` に列挙したoriginだけ許可する。プリフライトは認証なしで`OPTIONS`に応答し、`Access-Control-Allow-Credentials`は返さない。
@@ -797,6 +797,8 @@ Content-Type: application/json
 
 {"filename":"sample.mp4","mime_type":"video/mp4","size_bytes":104857600}
 ```
+
+`POST /api/v1/uploads` のJSONには任意の `group_id` を指定できる。省略または `default` はdefaultとall、独自グループUUIDはそのグループとall、`all` はallのみに所属し、存在しない・他ユーザーのグループは404とする（§10.6）。
 
 ```http
 PUT /api/v1/uploads/{uploadId}/content
@@ -1099,7 +1101,7 @@ SPAのナビゲーションはライブラリ・シリーズ・タグ・キャ�
 | AC-25 | シリーズ | 2種類の構成・順序・競合更新、画像の1件化・メタデータ集約、ACL分離、候補提示、解除・連続閲覧が動作 |
 | AC-26 | グループ | 利用者別の複数所属、defaultとall、グループ内検索とACL分離、シリーズの独立所属、アップロード先の固定・再送、グループ削除後のコンテンツ保持が動作 |
 | AC-27 | 並べ替え | Asset一覧を追加・更新日時の新旧で並べ替え、お気に入りの登録順を保持し、タグ・キャラクターを被リンク数とAsset追加順で並べ替え、URL・検索条件・ACLを保つ |
-| AC-28 | 外部OAuthクライアント | Public ClientのPKCE Code Flowとリフレッシュトークンローテーションが動作し、API audienceのJWTアクセストークンで`uploads:write`のアップロードAPIだけを利用できる。主体写像・Upload所有者/ACL分離・スコープ外403・IDトークン拒否・Bearer不正時のCookie非フォールバック・拡張機能originのCORS制限を保つ |
+| AC-28 | 外部OAuthクライアント | Public ClientのPKCE Code Flowとリフレッシュトークンローテーションが動作し、API audienceのJWTアクセストークンで`uploads:write`のアップロードAPIとグループ一覧取得だけを利用できる。`group_id`指定によるグループ所属、主体写像・Upload所有者/ACL分離・他ユーザーのグループ指定拒否・スコープ外403・IDトークン拒否・Bearer不正時のCookie非フォールバック・拡張機能originのCORS制限を保つ |
 
 ## 15. 実装順序
 

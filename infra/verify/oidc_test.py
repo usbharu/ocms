@@ -167,9 +167,26 @@ anonymous=http.build_opener(NoRedirect())
 status,_,body=call(anonymous,'GET',BFF+'/api/v1/me',headers=bearer);assert status==200
 extension_me=json.loads(body)
 assert extension_me['principal_id']==alice['principal_id'] and 'uploads:write' in extension_me['scopes'] and 'csrf_token' not in extension_me
-status,_,body=call(anonymous,'POST',BFF+'/api/v1/uploads',{'filename':'extension.png','mime_type':'image/png','size_bytes':0},bearer)
+status,_,body=call(a,'POST',BFF+'/api/v1/groups',{'name':'extension-dest'},headers);assert status==201,(status,body)
+extension_group=json.loads(body)['group_id']
+bob_headers={'Origin':BFF,'X-CSRF-Token':bob['csrf_token']}
+status,_,body=call(b,'POST',BFF+'/api/v1/groups',{'name':'bob-only'},bob_headers);assert status==201,(status,body)
+bob_group=json.loads(body)['group_id']
+status,_,body=call(anonymous,'GET',BFF+'/api/v1/groups',headers=bearer);assert status==200
+extension_groups=json.loads(body)['groups']
+assert any(g['group_id']==extension_group and g['name']=='extension-dest' for g in extension_groups)
+assert all(g['group_id']!=bob_group for g in extension_groups)
+assert call(anonymous,'POST',BFF+'/api/v1/groups',{'name':'not-allowed'},bearer)[0]==403
+status,_,body=call(anonymous,'POST',BFF+'/api/v1/uploads',{
+    'group_id':extension_group,'filename':'extension.png','mime_type':'image/png','size_bytes':0},bearer)
 assert status==201,(status,body)
 extension_upload=json.loads(body)
+status,_,body=call(a,'GET',BFF+'/api/v1/assets/'+extension_upload['asset_id']+'/groups');assert status==200
+membership=json.loads(body)['group_ids']
+assert extension_group in membership and 'all' in membership and 'default' not in membership,membership
+status,_,_=call(anonymous,'POST',BFF+'/api/v1/uploads',{
+    'group_id':bob_group,'filename':'forbidden.png','mime_type':'image/png','size_bytes':0},bearer)
+assert status==404,status
 assert call(anonymous,'GET',BFF+'/api/v1/uploads/'+extension_upload['upload_id'],headers=bearer)[0]==200
 assert call(browser('bob'),'GET',BFF+'/api/v1/uploads/'+extension_upload['upload_id'],headers={'Authorization':'Bearer '+extension_login('bob')['access_token']})[0]==404
 assert call(anonymous,'GET',BFF+'/api/v1/assets',headers=bearer)[0]==403
@@ -179,7 +196,7 @@ read_only=extension_login('alice','openid')
 status,headers,_=call(anonymous,'POST',BFF+'/api/v1/uploads',{'filename':'read-only.png','mime_type':'image/png','size_bytes':0},
     {'Authorization':'Bearer '+read_only['access_token']})
 assert status==403 and 'insufficient_scope' in headers.get('WWW-Authenticate',''),status
-checks.append('extension public client PKCE, JWT access token audience/scope, identity mapping and bearer isolation')
+checks.append('extension public client PKCE, JWT access token audience/scope, group destination, identity mapping and bearer isolation')
 
 status,_,body=call_form('http://localhost:4444/oauth2/token',{
     'grant_type':'refresh_token','client_id':EXT_CLIENT,'refresh_token':alice_tokens['refresh_token'],

@@ -55,7 +55,19 @@ func TestBearerUploadScopeAndIdentityBoundary(t *testing.T) {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 			t.Error("proxy forwarded external credentials to upstream")
 		}
+		if r.Method == "POST" && r.URL.Path == "/api/v1/uploads" {
+			var in struct {
+				GroupID string `json:"group_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.GroupID != "11111111-1111-4111-8111-111111111111" {
+				t.Errorf("upload group destination was not forwarded: %+v (%v)", in, err)
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/groups" {
+			_, _ = w.Write([]byte(`{"groups":[{"group_id":"g1","name":"Work","builtin":false}]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer upstream.Close()
@@ -63,7 +75,7 @@ func TestBearerUploadScopeAndIdentityBoundary(t *testing.T) {
 	s.sessions["session"] = session{Principal: "session-principal", CSRF: "csrf", Expiry: time.Now().Add(time.Hour)}
 
 	request := func(method, path, authorization string, cookie bool) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(`{"filename":"a.png","mime_type":"image/png","size_bytes":1}`))
+		r := httptest.NewRequest(method, path, strings.NewReader(`{"group_id":"11111111-1111-4111-8111-111111111111","filename":"a.png","mime_type":"image/png","size_bytes":1}`))
 		if authorization != "" {
 			r.Header.Set("Authorization", authorization)
 		}
@@ -84,7 +96,16 @@ func TestBearerUploadScopeAndIdentityBoundary(t *testing.T) {
 	if w := request("GET", "/api/v1/uploads/id", "Bearer alice-upload", false); w.Code != 200 {
 		t.Fatalf("upload status with bearer got %d", w.Code)
 	}
+	if w := request("GET", "/api/v1/groups", "Bearer alice-upload", false); w.Code != 200 || !strings.Contains(w.Body.String(), `"group_id":"g1"`) {
+		t.Fatalf("group list with upload bearer got %d: %s", w.Code, w.Body.String())
+	}
 	before := calls.Load()
+	if w := request("GET", "/api/v1/groups", "Bearer alice-openid", false); w.Code != 403 || !strings.Contains(w.Header().Get("WWW-Authenticate"), "insufficient_scope") {
+		t.Fatalf("group list without scope got %d %v", w.Code, w.Header())
+	}
+	if w := request("POST", "/api/v1/groups", "Bearer alice-upload", false); w.Code != 403 {
+		t.Fatalf("group creation with upload bearer got %d", w.Code)
+	}
 	if w := request("POST", "/api/v1/uploads", "Bearer alice-openid", false); w.Code != 403 || !strings.Contains(w.Header().Get("WWW-Authenticate"), "insufficient_scope") {
 		t.Fatalf("missing upload scope got %d %v", w.Code, w.Header())
 	}
@@ -182,6 +203,12 @@ func TestScopeClaimsFromProviders(t *testing.T) {
 	}
 	if scope, ok := requiredBearerScope("POST", "/api/v1/uploads"); !ok || scope != uploadScope {
 		t.Fatal("upload creation must require upload scope")
+	}
+	if scope, ok := requiredBearerScope("GET", "/api/v1/groups"); !ok || scope != uploadScope {
+		t.Fatal("group listing for upload destination must require upload scope")
+	}
+	if _, ok := requiredBearerScope("POST", "/api/v1/groups"); ok {
+		t.Fatal("group mutations must not be reachable with upload tokens")
 	}
 	if _, ok := requiredBearerScope("GET", "/api/v1/assets"); ok {
 		t.Fatal("asset routes must not be reachable with upload tokens")

@@ -550,11 +550,22 @@ CORS_ALLOWED_ORIGINS=chrome-extension://<extension-id>
 4. アクセストークンは短命なので、必要なら `offline_access` で取得したリフレッシュトークンで更新します。リフレッシュトークンのローテーションで新しい値へ置き換え、古い値の再利用が拒否された場合は再ログインします。トークンはできるだけメモリ内（`chrome.storage.session`）に保持し、ログや同期ストレージへ書きません。
 5. APIは `fetch` で `Authorization: Bearer <access_token>` を付け、`credentials: 'omit'` で呼びます。CookieとCSRFトークンは使いません。アップロードは通常のAPIと同じ `POST /api/v1/uploads` 以下の分割・再開手順を使います。
 
-BFFはアクセストークンの署名・issuer・audience・有効期限をプロバイダーのJWKSで検証し、`(iss, sub)` を通常ログインと同じCatalogの主体へ写像します。外部トークンに許可する操作は `uploads:write` スコープのアップロードAPIと `GET /api/v1/me` だけです。IDトークンや別audienceのトークンは401、スコープ外のAPIは403になります。Bearer認証ではCookieへフォールバックしません。BFFはトークンやリフレッシュトークンを保存しません。Upload Sessionの所有者確認・Asset ACL・期限検査はCatalogの既存認可がそのまま適用されます。
+アップロード先のグループを指定する場合は、`POST /api/v1/uploads` のJSONに任意の `group_id` を追加します。省略または `default` はdefaultとall、独自グループのUUIDはそのグループとall、`all` はallのみへ所属します。存在しないグループや他ユーザーのグループを指定した場合は404になります。アップロード先を選ぶための自分のグループ一覧は、同じ `uploads:write` スコープで `GET /api/v1/groups` から取得できます（グループの作成・改名・削除は不可）。
+
+```json
+{
+  "group_id": "<own-group-uuid>",
+  "filename": "sample.png",
+  "mime_type": "image/png",
+  "size_bytes": 12345
+}
+```
+
+BFFはアクセストークンの署名・issuer・audience・有効期限をプロバイダーのJWKSで検証し、`(iss, sub)` を通常ログインと同じCatalogの主体へ写像します。外部トークンに許可する操作は `uploads:write` スコープのアップロードAPI、アップロード先選択のための `GET /api/v1/groups`、`GET /api/v1/me` だけです。IDトークンや別audienceのトークンは401、スコープ外のAPIは403になります。Bearer認証ではCookieへフォールバックしません。BFFはトークンやリフレッシュトークンを保存しません。Upload Sessionの所有者確認・Asset ACL・グループ所有権・期限検査はCatalogの既存認可がそのまま適用されます。
 
 ### Hydra検証環境
 
-`compose.verify.yaml` の `oidc-setup` はPublic Client `ocms-extension` を自動登録します。リダイレクトURIは `https://ocms-extension.chromiumapp.org/callback`、audienceは `http://localhost:8081/api`、スコープは `openid offline_access uploads:write`、アクセストークンはJWTです。`scripts/verify-oidc.py` はPKCEのコードフロー、Bearerでのアップロードと `/api/v1/me`、主体の一致、BobからのUpload参照拒否、スコープ外403、IDトークン拒否、Bearer不正時のCookie非フォールバック、リフレッシュトークンのローテーションと再利用拒否を確認します。実際のブラウザ拡張機能UIは含みません。
+`compose.verify.yaml` の `oidc-setup` はPublic Client `ocms-extension` を自動登録します。リダイレクトURIは `https://ocms-extension.chromiumapp.org/callback`、audienceは `http://localhost:8081/api`、スコープは `openid offline_access uploads:write`、アクセストークンはJWTです。`scripts/verify-oidc.py` はPKCEのコードフロー、Bearerでのアップロードと `/api/v1/me`、`group_id`指定時のグループ所属、自分のグループ一覧取得、他ユーザーのグループ指定拒否、主体の一致、BobからのUpload参照拒否、スコープ外403、IDトークン拒否、Bearer不正時のCookie非フォールバック、リフレッシュトークンのローテーションと再利用拒否を確認します。実際のブラウザ拡張機能UIは含みません。
 
 ## 鍵更新と回収
 
