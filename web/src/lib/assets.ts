@@ -64,10 +64,7 @@ export type Mode =
   | 'exact_duplicate'
   | 'recommendation';
 export type AssetSort =
-  | 'created_desc'
-  | 'created_asc'
-  | 'updated_desc'
-  | 'updated_asc';
+  'created_desc' | 'created_asc' | 'updated_desc' | 'updated_asc';
 export type LibrarySort = AssetSort | 'favorite_desc';
 export const assetSorts: { id: AssetSort; label: string }[] = [
   { id: 'created_desc', label: '追加が新しい順' },
