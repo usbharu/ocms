@@ -1,4 +1,6 @@
 """Private Compose test: sensitive JSON stdout must be captured by verify-oidc.py."""
+import base64
+import hashlib
 import http.cookiejar as cookies
 from http.cookies import SimpleCookie
 import json
@@ -10,6 +12,9 @@ import urllib.parse as url
 import urllib.request as http
 
 BFF='http://localhost:8081'
+API_AUDIENCE=os.environ.get('OIDC_API_AUDIENCE','http://localhost:8081/api')
+EXT_CLIENT='ocms-extension'
+EXT_REDIRECT='https://ocms-extension.chromiumapp.org/callback'
 sensitive=[]
 class NoRedirect(http.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
@@ -56,6 +61,46 @@ def changed(location,key,value):
     parts=url.urlsplit(location);params=url.parse_qs(parts.query);params[key]=[value]
     return url.urlunsplit(parts._replace(query=url.urlencode(params,doseq=True)))
 
+def call_form(target,data):
+    parts=url.urlsplit(target)
+    private={'localhost:8081':'hydra:8080','localhost:4444':'hydra:4444','localhost:4446':'oidc-login:8080'}
+    target=url.urlunsplit(parts._replace(netloc=private.get(parts.netloc,parts.netloc)))
+    req=http.Request(target,method='POST',data=url.urlencode(data).encode(),
+        headers={'Content-Type':'application/x-www-form-urlencoded'})
+    try:res=http.urlopen(req,timeout=30)
+    except urllib.error.HTTPError as e:res=e
+    body=res.read()
+    return res.code,res.headers,body
+
+def extension_login(user,scopes='openid offline_access uploads:write'):
+    opener=browser(user)
+    verifier=secrets.token_urlsafe(48)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+    state=secrets.token_urlsafe(24)
+    sensitive.extend([verifier,state])
+    location='http://localhost:4444/oauth2/auth?'+url.urlencode({
+        'client_id':EXT_CLIENT,'response_type':'code','redirect_uri':EXT_REDIRECT,
+        'scope':scopes,'state':state,'code_challenge':challenge,'code_challenge_method':'S256',
+        'audience':API_AUDIENCE,
+    })
+    for _ in range(20):
+        if location.startswith(EXT_REDIRECT):break
+        status,headers,_=call(opener,'GET',location);assert status in [302,303],(status,location)
+        location=url.urljoin(location,headers['Location'])
+    else:raise AssertionError('extension redirect loop')
+    query=url.parse_qs(url.urlsplit(location).query)
+    assert query['state']==[state]
+    code=query['code'][0];sensitive.append(code)
+    status,_,body=call_form('http://localhost:4444/oauth2/token',{
+        'grant_type':'authorization_code','client_id':EXT_CLIENT,'code':code,
+        'redirect_uri':EXT_REDIRECT,'code_verifier':verifier,
+    })
+    assert status==200,(status,body)
+    tokens=json.loads(body)
+    for key in ['access_token','refresh_token','id_token']:
+        if tokens.get(key):sensitive.append(tokens[key])
+    return tokens
+
 admin=http.build_opener()
 # Wait for actual Hydra startup; no production endpoints or stored clients are touched.
 for _ in range(60):
@@ -64,11 +109,17 @@ for _ in range(60):
     except OSError:pass
     time.sleep(1)
 else:raise AssertionError('Hydra unavailable')
-client={'client_id':'ocms-verify','client_secret':os.environ['HYDRA_CLIENT_SECRET'],
-    'grant_types':['authorization_code'],'response_types':['code'],'scope':'openid',
-    'redirect_uris':[BFF+'/auth/callback'],'token_endpoint_auth_method':'client_secret_basic'}
-status,_,_=call(admin,'POST','http://hydra:4445/admin/clients',client)
-assert status in [201,409],status
+clients=[
+    {'client_id':'ocms-verify','client_secret':os.environ['HYDRA_CLIENT_SECRET'],
+        'grant_types':['authorization_code'],'response_types':['code'],'scope':'openid',
+        'redirect_uris':[BFF+'/auth/callback'],'token_endpoint_auth_method':'client_secret_basic'},
+    {'client_id':EXT_CLIENT,'grant_types':['authorization_code','refresh_token'],'response_types':['code'],
+        'scope':'openid offline_access uploads:write','redirect_uris':[EXT_REDIRECT],
+        'token_endpoint_auth_method':'none','audience':[API_AUDIENCE],'access_token_strategy':'jwt'},
+]
+for client in clients:
+    status,_,_=call(admin,'POST','http://hydra:4445/admin/clients',client)
+    assert status in [201,409],status
 for _ in range(60):
     try:
         if call(admin,'GET',BFF+'/healthz')[0]==200:break
@@ -106,6 +157,42 @@ upload=json.loads(body)
 assert call(b,'GET',BFF+'/api/v1/assets/'+upload['asset_id'])[0]==404
 assert call(a,'POST',BFF+'/api/v1/uploads',{}, {'Origin':BFF})[0]==403
 checks.append('two OIDC identities, ACL isolation and CSRF enforcement')
+
+# Browser-extension public client: Authorization Code + PKCE, JWT access token for the API audience.
+alice_tokens=extension_login('alice')
+access_token=alice_tokens['access_token']
+assert access_token.count('.')==2 and alice_tokens.get('refresh_token') and alice_tokens.get('id_token')
+bearer={'Authorization':'Bearer '+access_token}
+anonymous=http.build_opener(NoRedirect())
+status,_,body=call(anonymous,'GET',BFF+'/api/v1/me',headers=bearer);assert status==200
+extension_me=json.loads(body)
+assert extension_me['principal_id']==alice['principal_id'] and 'uploads:write' in extension_me['scopes'] and 'csrf_token' not in extension_me
+status,_,body=call(anonymous,'POST',BFF+'/api/v1/uploads',{'filename':'extension.png','mime_type':'image/png','size_bytes':0},bearer)
+assert status==201,(status,body)
+extension_upload=json.loads(body)
+assert call(anonymous,'GET',BFF+'/api/v1/uploads/'+extension_upload['upload_id'],headers=bearer)[0]==200
+assert call(browser('bob'),'GET',BFF+'/api/v1/uploads/'+extension_upload['upload_id'],headers={'Authorization':'Bearer '+extension_login('bob')['access_token']})[0]==404
+assert call(anonymous,'GET',BFF+'/api/v1/assets',headers=bearer)[0]==403
+assert call(anonymous,'GET',BFF+'/api/v1/me',headers={'Authorization':'Bearer '+alice_tokens['id_token']})[0]==401
+assert call(a,'GET',BFF+'/api/v1/me',headers={'Authorization':'Bearer invalid'})[0]==401
+read_only=extension_login('alice','openid')
+status,headers,_=call(anonymous,'POST',BFF+'/api/v1/uploads',{'filename':'read-only.png','mime_type':'image/png','size_bytes':0},
+    {'Authorization':'Bearer '+read_only['access_token']})
+assert status==403 and 'insufficient_scope' in headers.get('WWW-Authenticate',''),status
+checks.append('extension public client PKCE, JWT access token audience/scope, identity mapping and bearer isolation')
+
+status,_,body=call_form('http://localhost:4444/oauth2/token',{
+    'grant_type':'refresh_token','client_id':EXT_CLIENT,'refresh_token':alice_tokens['refresh_token'],
+})
+assert status==200,(status,body)
+refreshed=json.loads(body);sensitive.extend(refreshed[k] for k in ['access_token','refresh_token','id_token'] if refreshed.get(k))
+assert refreshed.get('refresh_token') and refreshed['refresh_token']!=alice_tokens['refresh_token']
+assert call(anonymous,'GET',BFF+'/api/v1/me',headers={'Authorization':'Bearer '+refreshed['access_token']})[0]==200
+status,_,_=call_form('http://localhost:4444/oauth2/token',{
+    'grant_type':'refresh_token','client_id':EXT_CLIENT,'refresh_token':alice_tokens['refresh_token'],
+})
+assert status==400,status
+checks.append('extension refresh token rotation rejects reuse')
 # Exercise production redirects and HTML fallback through the actual Hydra flow.
 for target in ['/favorites?page=2', '/tags?'+url.urlencode({'q':'日本語 & + #?','view':'graph'}),
                '/assets/'+upload['asset_id']+'/view?from=favorites', '/recommendations']:

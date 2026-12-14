@@ -276,7 +276,7 @@ PYTHONPYCACHEPREFIX="$PWD/.cache/pycache" python3 scripts/verify-otel-workload.p
 PYTHONPYCACHEPREFIX="$PWD/.cache/pycache" python3 scripts/verify-otel.py
 ```
 
-OIDC試験はHydraのDiscovery・署名鍵・トークンエンドポイントを使ってCode Flowを完了します。PKCE S256、state/nonceの改変拒否、コールバック再利用拒否、セッション、CSRF、別OIDCユーザーのACL分離、ログアウトを検証します。Pocket ID固有の接続・画面操作は別途検証が必要です。
+OIDC試験はHydraのDiscovery・署名鍵・トークンエンドポイントを使ってCode Flowを完了します。PKCE S256、state/nonceの改変拒否、コールバック再利用拒否、セッション、CSRF、別OIDCユーザーのACL分離、ログアウトに加え、ブラウザ拡張機能向けPublic ClientのOAuthフロー（API audienceのJWTアクセストークン、`uploads:write`スコープ、リフレッシュトークンローテーション）を検証します。Pocket ID固有の接続・画面操作は別途検証が必要です。
 
 OTel試験は実際のOCR・ASR・Embedding Job、重複アップロード、非整列Range配信、検索を実行し、Collectorが受信したOTLP JSONを検査します。Go全5サービスと推論RuntimeでTrace / Metric / Logの出力、標準リソース属性、仕様§11の主要Span 12種・Metric 10種、HTTPの親子関係、DBへ保存した非同期Trace Context、LogのtraceId/spanId相関、Metricの属性を照合します。監査イベント9種も出力し、成功した処理の主体・結果・Trace相関を検査します。Grant変更は内部Catalog APIで実行します。無効メディアのJob失敗とRuntimeの入力検証エラーも発生させます。Cookie、OAuthコード/state/nonce、CSRF、生成資格情報・KEK、本文・検索語・ヘッダーの検査用文字列がOTLPとアプリ標準出力にないことも確認します。これは生成入力による検査であり、全入力・依存ライブラリ・運用基盤の保証ではありません。
 
@@ -520,6 +520,41 @@ OIDC_CLIENT_SECRET=<registered-client-secret>
 `docker compose up -d --force-recreate bff` で設定を反映します。Code Flow、PKCE、state、nonce、ID Tokenの署名・issuer・audience・有効期限検証を実装しています。HTTPSの公開URLではセッションCookieにSecureを付けます。公開環境には別途TLS終端が必要です。セッションと認証フローはBFFのメモリ内に保持するため、BFF再起動時は再ログインが必要です。複数BFFでのセッション共有は未対応です。Pocket IDとの実接続は未検証です。
 
 ブラウザからの変更要求には同一Originと `/api/v1/me` の `csrf_token` を `X-CSRF-Token` で渡す必要があります。内部サービスの主体ヘッダーはBFFがセッションから再設定します。
+
+## ブラウザ拡張機能向けAPI認証
+
+ブラウザ拡張機能などの外部クライアントは、SPA用のConfidential Clientとは別のPublic ClientとしてOIDCプロバイダーへ登録し、Authorization Code Flow + PKCE（S256）でAPI向けのJWTアクセストークンを取得します。クライアントシークレットは拡張機能へ埋め込みません。
+
+`.env` にAPIのリソースURIと、拡張機能のoriginを設定します。`OIDC_API_AUDIENCE` を省略するとBearer認証は無効のままで、従来のセッションCookie認証だけを提供します。`CORS_ALLOWED_ORIGINS` はカンマ区切りの完全一致で、ワイルドカードは指定できません。
+
+```dotenv
+OIDC_API_AUDIENCE=https://media.example.com/api
+CORS_ALLOWED_ORIGINS=chrome-extension://<extension-id>
+```
+
+`docker compose up -d --force-recreate bff` で設定を反映します。
+
+### Pocket IDの設定
+
+1. Administration → Configuration → Featuresで **APIs** を有効にします。
+2. Administration → APIsでOCMSのAPIを追加します。Resource URIは `OIDC_API_AUDIENCE` と同じ値（例: `https://media.example.com/api`）にし、Permissionsへキー `uploads:write` を追加します。
+3. 拡張機能をアプリとして登録します。クライアントはPublic（シークレットなし、PKCE必須）とし、リダイレクトURIに拡張機能のコールバックURLを登録します。Chrome / Edgeでは `chrome.identity.getRedirectURL('callback')` が返す `https://<extension-id>.chromiumapp.org/callback` です。公開する拡張機能IDごとに登録してください。
+4. OCMS APIのClientsタブで拡張機能を追加し、**On behalf of people** で `uploads:write` を許可します。
+5. 拡張機能のmanifestでOCMSのAPIオリジンとIdPのトークンエンドポイントへの `host_permissions` を付与し、トークン交換をservice workerまたはpopupから実行します。プロバイダーがトークンエンドポイントのCORS制御を行う場合は、拡張機能のoriginを許可します。
+
+### 拡張機能側のフロー
+
+1. ランダムな `code_verifier` と `code_challenge`（SHA-256のbase64url）、`state` を作り、`chrome.storage.session` に一時保存します。
+2. 認可URLを組み立て、`chrome.identity.launchWebAuthFlow({url, interactive: true})` で開きます。要求するパラメーターは `response_type=code`、`client_id`、`redirect_uri`、`scope=openid offline_access uploads:write`、`state`、`code_challenge`、`code_challenge_method=S256`、およびAPIのリソースURIです。Pocket IDでは `resource=<OIDC_API_AUDIENCE>` を指定します（Hydraの検証環境では `audience` を受け付けます）。
+3. リダイレクトURLの `state` を照合し、`code` をトークンエンドポイントへ送ります。`client_secret` は送らず、`code_verifier` を付けます。
+4. アクセストークンは短命なので、必要なら `offline_access` で取得したリフレッシュトークンで更新します。リフレッシュトークンのローテーションで新しい値へ置き換え、古い値の再利用が拒否された場合は再ログインします。トークンはできるだけメモリ内（`chrome.storage.session`）に保持し、ログや同期ストレージへ書きません。
+5. APIは `fetch` で `Authorization: Bearer <access_token>` を付け、`credentials: 'omit'` で呼びます。CookieとCSRFトークンは使いません。アップロードは通常のAPIと同じ `POST /api/v1/uploads` 以下の分割・再開手順を使います。
+
+BFFはアクセストークンの署名・issuer・audience・有効期限をプロバイダーのJWKSで検証し、`(iss, sub)` を通常ログインと同じCatalogの主体へ写像します。外部トークンに許可する操作は `uploads:write` スコープのアップロードAPIと `GET /api/v1/me` だけです。IDトークンや別audienceのトークンは401、スコープ外のAPIは403になります。Bearer認証ではCookieへフォールバックしません。BFFはトークンやリフレッシュトークンを保存しません。Upload Sessionの所有者確認・Asset ACL・期限検査はCatalogの既存認可がそのまま適用されます。
+
+### Hydra検証環境
+
+`compose.verify.yaml` の `oidc-setup` はPublic Client `ocms-extension` を自動登録します。リダイレクトURIは `https://ocms-extension.chromiumapp.org/callback`、audienceは `http://localhost:8081/api`、スコープは `openid offline_access uploads:write`、アクセストークンはJWTです。`scripts/verify-oidc.py` はPKCEのコードフロー、Bearerでのアップロードと `/api/v1/me`、主体の一致、BobからのUpload参照拒否、スコープ外403、IDトークン拒否、Bearer不正時のCookie非フォールバック、リフレッシュトークンのローテーションと再利用拒否を確認します。実際のブラウザ拡張機能UIは含みません。
 
 ## 鍵更新と回収
 

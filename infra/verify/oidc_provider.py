@@ -35,7 +35,10 @@ class Handler(BaseHTTPRequestHandler):
         details=self.details(kind,challenge)
         if deny:payload={'error':'access_denied','error_description':'User declined consent'}
         elif kind=='login':payload={'subject':subject,'remember':False}
-        else:payload={'grant_scope':details['requested_scope'],'remember':False,'session':{'id_token':{'fixture':'hydra-integration'}}}
+        else:
+            payload={'grant_scope':details['requested_scope'],'remember':False,'session':{'id_token':{'fixture':'hydra-integration'}}}
+            if details.get('requested_access_token_audience'):
+                payload['grant_access_token_audience']=details['requested_access_token_audience']
         query=urlencode({kind+'_challenge':challenge})
         action='reject' if deny else 'accept'
         request=Request(ADMIN+'/admin/oauth2/auth/requests/'+kind+'/'+action+'?'+query,
