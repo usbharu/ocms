@@ -32,13 +32,17 @@ type flow struct {
 	Expiry          time.Time
 }
 type Service struct {
-	mu          sync.Mutex
-	sessions    map[string]session
-	flows       map[string]flow
-	oauth       oauth2.Config
-	verifier    *oidc.IDTokenVerifier
-	origin      string
-	secure, dev bool
+	mu              sync.Mutex
+	sessions        map[string]session
+	flows           map[string]flow
+	principals      map[string]string
+	lookupPrincipal func(context.Context, string, string) (string, error)
+	oauth           oauth2.Config
+	verifier        *oidc.IDTokenVerifier
+	bearer          bearerVerifier
+	corsOrigins     map[string]struct{}
+	origin          string
+	secure, dev     bool
 }
 
 func token() string { return base64.RawURLEncoding.EncodeToString(cryptostore.Random(32)) }
@@ -48,7 +52,12 @@ func New(ctx context.Context) (*Service, error) {
 	if err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("invalid public URL")
 	}
-	s := &Service{sessions: map[string]session{}, flows: map[string]flow{}, origin: origin, secure: u.Scheme == "https", dev: platform.Env("AUTH_MODE", "oidc") == "development"}
+	corsOrigins, err := parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{sessions: map[string]session{}, flows: map[string]flow{}, principals: map[string]string{}, corsOrigins: corsOrigins, origin: origin, secure: u.Scheme == "https", dev: platform.Env("AUTH_MODE", "oidc") == "development"}
+	s.lookupPrincipal = s.catalogPrincipal
 	if s.dev {
 		if u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
 			return nil, errors.New("development auth requires localhost public URL")
@@ -68,7 +77,52 @@ func New(ctx context.Context) (*Service, error) {
 		return nil, errors.New("OIDC client configuration missing")
 	}
 	s.verifier = provider.Verifier(&oidc.Config{ClientID: s.oauth.ClientID})
+	if audience := strings.TrimSpace(os.Getenv("OIDC_API_AUDIENCE")); audience != "" {
+		au, err := url.Parse(audience)
+		if err != nil || (au.Scheme != "https" && au.Scheme != "http") || au.Host == "" || au.User != nil || au.RawQuery != "" || au.Fragment != "" || strings.ContainsAny(audience, " \t\r\n") {
+			return nil, errors.New("invalid OIDC_API_AUDIENCE")
+		}
+		s.bearer = &oidcBearerVerifier{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}
+	}
 	return s, nil
+}
+
+func (s *Service) catalogPrincipal(ctx context.Context, issuer, subject string) (string, error) {
+	var out struct {
+		ID string `json:"principal_id"`
+	}
+	if err := platform.Call(ctx, "POST", os.Getenv("CATALOG_URL")+"/internal/principals", "", map[string]string{"issuer": issuer, "subject": subject}, &out); err != nil {
+		return "", err
+	}
+	if out.ID == "" {
+		return "", errors.New("principal lookup failed")
+	}
+	return out.ID, nil
+}
+
+func (s *Service) principalFor(ctx context.Context, issuer, subject string) (string, error) {
+	key := issuer + "\x00" + subject
+	s.mu.Lock()
+	if id, ok := s.principals[key]; ok {
+		s.mu.Unlock()
+		return id, nil
+	}
+	s.mu.Unlock()
+	lookup := s.lookupPrincipal
+	if lookup == nil {
+		lookup = s.catalogPrincipal
+	}
+	id, err := lookup(ctx, issuer, subject)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	if s.principals == nil {
+		s.principals = map[string]string{}
+	}
+	s.principals[key] = id
+	s.mu.Unlock()
+	return id, nil
 }
 func (s *Service) cookie(w http.ResponseWriter, name, value string, max int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode, MaxAge: max})
@@ -87,20 +141,18 @@ func (s *Service) cleanup() {
 	}
 }
 func (s *Service) loginSession(w http.ResponseWriter, r *http.Request, issuer, sub, returnTo string) {
-	var out struct {
-		ID string `json:"principal_id"`
-	}
-	if err := platform.Call(r.Context(), "POST", os.Getenv("CATALOG_URL")+"/internal/principals", "", map[string]string{"issuer": issuer, "subject": sub}, &out); err != nil {
+	principal, err := s.principalFor(r.Context(), issuer, sub)
+	if err != nil {
 		platform.RespondError(w, err)
 		return
 	}
 	value := token()
 	s.mu.Lock()
 	s.cleanup()
-	s.sessions[value] = session{Principal: out.ID, CSRF: token(), Expiry: time.Now().Add(12 * time.Hour)}
+	s.sessions[value] = session{Principal: principal, CSRF: token(), Expiry: time.Now().Add(12 * time.Hour)}
 	s.mu.Unlock()
 	s.cookie(w, "ocms_session", value, 43200)
-	platform.Audit(r.Context(), "auth.login", out.ID, "")
+	platform.Audit(r.Context(), "auth.login", principal, "")
 	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }
 func (s *Service) Handler(assets fs.FS) http.Handler {
@@ -200,11 +252,92 @@ func (s *Service) Handler(assets fs.FS) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; font-src 'self' blob:; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'")
+		if s.handleCORS(w, r) {
+			return
+		}
 		m.ServeHTTP(w, r)
 	})
 }
+
+func stripExternalHeaders(r *http.Request) {
+	// Never forward client-supplied identity, credentials or trace baggage to services.
+	r.Header.Del("X-Principal")
+	r.Header.Del("X-Service-Token")
+	r.Header.Del("Authorization")
+	r.Header.Del("Cookie")
+	r.Header.Del("Baggage")
+	r.Header.Del("X-Job-ID")
+	r.Header.Del("X-Job-Lease")
+}
+
+func bearerChallenge(w http.ResponseWriter, code string) {
+	if code == "" {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		return
+	}
+	w.Header().Set("WWW-Authenticate", `Bearer error="`+code+`"`)
+}
+
+func (s *Service) bearerAuth(w http.ResponseWriter, r *http.Request, raw string) (string, []string, bool) {
+	if s.bearer == nil {
+		bearerChallenge(w, "invalid_token")
+		platform.Error(w, 401, "AUTH_REQUIRED")
+		return "", nil, false
+	}
+	token, err := s.bearer.Verify(r.Context(), raw)
+	if err != nil {
+		bearerChallenge(w, "invalid_token")
+		platform.Error(w, 401, "AUTH_REQUIRED")
+		return "", nil, false
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		platform.Error(w, 403, "FORBIDDEN")
+		return "", nil, false
+	}
+	required, ok := requiredBearerScope(r.Method, r.URL.Path)
+	if !ok {
+		platform.Error(w, 403, "FORBIDDEN")
+		return "", nil, false
+	}
+	if required != "" && !token.hasScope(required) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+required+`"`)
+		platform.Error(w, 403, "FORBIDDEN")
+		return "", nil, false
+	}
+	principal, err := s.principalFor(r.Context(), token.Issuer, token.Subject)
+	if err != nil {
+		platform.RespondError(w, err)
+		return "", nil, false
+	}
+	return principal, token.Scopes, true
+}
+
 func (s *Service) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			raw, ok := bearerCredentials(r.Header.Get("Authorization"))
+			if !ok {
+				bearerChallenge(w, "invalid_request")
+				platform.Error(w, 401, "AUTH_REQUIRED")
+				return
+			}
+			principal, scopes, ok := s.bearerAuth(w, r, raw)
+			if !ok {
+				return
+			}
+			stripExternalHeaders(r)
+			r.Header.Set("X-Principal", principal)
+			if r.URL.Path == "/api/v1/me" {
+				if r.Method != "GET" {
+					platform.Error(w, 405, "METHOD_NOT_ALLOWED")
+					return
+				}
+				platform.JSON(w, 200, map[string]any{"principal_id": principal, "scopes": scopes})
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		c, err := r.Cookie("ocms_session")
 		if err != nil {
 			platform.Error(w, 401, "AUTH_REQUIRED")
@@ -223,14 +356,7 @@ func (s *Service) auth(next http.Handler) http.Handler {
 				return
 			}
 		}
-		// Never forward client-supplied identity, credentials or trace baggage to services.
-		r.Header.Del("X-Principal")
-		r.Header.Del("X-Service-Token")
-		r.Header.Del("Authorization")
-		r.Header.Del("Cookie")
-		r.Header.Del("Baggage")
-		r.Header.Del("X-Job-ID")
-		r.Header.Del("X-Job-Lease")
+		stripExternalHeaders(r)
 		r.Header.Set("X-Principal", sess.Principal)
 		if r.URL.Path == "/api/v1/me" {
 			if r.Method != "GET" {
