@@ -1244,7 +1244,9 @@ main {
 }
 
 .detail-heading .favorite-button {
-  position: static;
+  position: relative;
+  top: auto;
+  right: auto;
   flex-shrink: 0;
   transform: none;
 }
@@ -2254,7 +2256,9 @@ summary::marker {
 }
 
 .viewer-header .favorite-button {
-  position: static;
+  position: relative;
+  top: auto;
+  right: auto;
   flex-shrink: 0;
   transform: none;
   color: var(--color-viewer-muted);
