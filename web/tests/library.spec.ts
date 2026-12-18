@@ -1719,6 +1719,10 @@ test('library exposes search modes directly and keeps secondary controls on dema
   await expect(mode.locator('option:checked')).toHaveText('意味');
   await page.keyboard.press('Tab');
   await expect(
+    page.getByRole('button', { name: '対象グループ' }),
+  ).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(
     page.getByRole('button', { name: '検索', exact: true }),
   ).toBeFocused();
   await page.getByRole('button', { name: '山の風景.png', exact: true }).click();

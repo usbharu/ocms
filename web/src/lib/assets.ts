@@ -73,7 +73,7 @@ export const assetSorts: { id: AssetSort; label: string }[] = [
   { id: 'updated_asc', label: '更新が古い順' },
 ];
 export type SearchContext = {
-  groupId?: string;
+  groupIds?: string[];
   personalized?: boolean;
   sessionId?: string;
   recommendationStatus?: 'ready' | 'insufficient_information';

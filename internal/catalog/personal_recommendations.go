@@ -55,7 +55,7 @@ func (s *Service) recommendationDataset(w http.ResponseWriter, r *http.Request) 
 	if !guard(w, r) {
 		return
 	}
-	group, ok := s.requestGroup(w, r)
+	groups, ok := s.requestGroups(w, r)
 	if !ok {
 		return
 	}
@@ -65,7 +65,7 @@ func (s *Service) recommendationDataset(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback(r.Context())
-	rows, err := tx.Query(r.Context(), recommendationDatasetSelect+` WHERE `+displayed+` AND `+groupCondition(2)+` ORDER BY a.id`, user(r), group)
+	rows, err := tx.Query(r.Context(), recommendationDatasetSelect+` WHERE `+displayed+` AND `+groupCondition(2)+` ORDER BY a.id`, user(r), []string(groups))
 	if err != nil {
 		platform.RespondError(w, err)
 		return

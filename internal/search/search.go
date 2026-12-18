@@ -55,14 +55,15 @@ type candidate struct {
 	rank          float64
 }
 type query struct {
-	GroupID   string   `json:"group_id,omitempty"`
-	Favorites bool     `json:"favorites"`
-	Query     string   `json:"query"`
-	Mode      string   `json:"mode"`
-	Limit     int      `json:"limit"`
-	Types     []string `json:"media_types"`
-	AssetID   string   `json:"asset_id,omitempty"`
-	Ratings   []string `json:"ratings"`
+	GroupID   contracts.GroupIDs `json:"group_id,omitempty"`
+	GroupIDs  contracts.GroupIDs `json:"group_ids,omitempty"`
+	Favorites bool               `json:"favorites"`
+	Query     string             `json:"query"`
+	Mode      string             `json:"mode"`
+	Limit     int                `json:"limit"`
+	Types     []string           `json:"media_types"`
+	AssetID   string             `json:"asset_id,omitempty"`
+	Ratings   []string           `json:"ratings"`
 }
 
 func (s *Service) search(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +71,12 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 	if !platform.Decode(w, r, &in) {
 		return
 	}
+	groups, err := contracts.NormalizeGroupIDs(append(append([]string{}, in.GroupID...), in.GroupIDs...))
+	if err != nil {
+		platform.Error(w, 400, "INVALID_GROUP")
+		return
+	}
+	in.GroupID, in.GroupIDs = groups, nil
 	for _, rating := range in.Ratings {
 		if !contracts.ValidRating(rating) {
 			platform.Error(w, 400, "INVALID_RATING")
@@ -219,7 +226,11 @@ func (s *Service) respond(w http.ResponseWriter, r *http.Request, in query, cand
 		Assets []catalog.Asset `json:"assets"`
 	}
 	// BatchAuthorize is the final authority, after candidate generation in every mode.
-	if err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/authorize-blobs", r.Header.Get("X-Principal"), map[string]any{"blob_ids": ids, "asset_ids": directIDs, "favorites": in.Favorites, "group_id": in.GroupID}, &authorized); err != nil {
+	authorize := map[string]any{"blob_ids": ids, "asset_ids": directIDs, "favorites": in.Favorites}
+	if len(in.GroupID) > 0 {
+		authorize["group_id"] = in.GroupID.Value()
+	}
+	if err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/authorize-blobs", r.Header.Get("X-Principal"), authorize, &authorized); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -312,9 +323,14 @@ func (s *Service) similar(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_FAVORITES")
 		return
 	}
-	s.perceptual(w, r, r.PathValue("id"), 20, favorites == "true", ratings, r.URL.Query().Get("group_id"))
+	groups, err := contracts.NormalizeGroupIDs(r.URL.Query()["group_id"])
+	if err != nil {
+		platform.Error(w, 400, "INVALID_GROUP")
+		return
+	}
+	s.perceptual(w, r, r.PathValue("id"), 20, favorites == "true", ratings, groups)
 }
-func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID string, limit int, favorites bool, ratings []string, group string) {
+func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID string, limit int, favorites bool, ratings []string, group contracts.GroupIDs) {
 	var a catalog.Asset
 	if assetID == "" {
 		platform.Error(w, 400, "ASSET_REQUIRED")
@@ -563,9 +579,11 @@ func ratingQuery(ratings []string) string {
 	return "&ratings=" + url.QueryEscape(strings.Join(ratings, ","))
 }
 
-func groupQuery(group string) string {
-	if group == "" {
-		return ""
+func groupQuery(groups []string) string {
+	var b strings.Builder
+	for _, group := range groups {
+		b.WriteString("&group_id=")
+		b.WriteString(url.QueryEscape(group))
 	}
-	return "&group_id=" + url.QueryEscape(group)
+	return b.String()
 }

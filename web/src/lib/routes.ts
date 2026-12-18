@@ -123,16 +123,34 @@ export function parseRoute(pathname: string, search: string): RouteState {
     )
       hit[key] = value;
   }
+  const groupParams = [
+    ...new Set(params.getAll('group_id').filter((id) => id !== '')),
+  ];
+  let groupIds: string[] | undefined;
+  if (section === 'groups') {
+    const pathGroup = group?.[1];
+    if (pathGroup) {
+      groupIds =
+        groupParams.length > 0 && groupParams.includes(pathGroup)
+          ? groupParams
+          : [pathGroup];
+    } else if (groupParams.length > 0) {
+      groupIds = groupParams;
+    }
+  } else if (section === 'library') {
+    groupIds = groupParams.length > 0 ? groupParams : ['default'];
+  } else if (
+    section === 'favorites' ||
+    section === 'tags' ||
+    section === 'characters'
+  ) {
+    groupIds = groupParams;
+  }
   return {
     hit,
     section,
     context: {
-      groupId:
-        section === 'groups'
-          ? group?.[1] || params.get('group_id') || undefined
-          : section === 'library'
-            ? params.get('group_id') || 'default'
-            : undefined,
+      groupIds,
       mode,
       query: sourceId || tag || character ? '' : params.get('q') || '',
       tag: sourceId ? undefined : tag,
@@ -179,11 +197,14 @@ export function collectionURL(
   kind: Kind = 'all',
 ) {
   const params = new URLSearchParams();
-  if (
-    context.groupId &&
-    !(section === 'library' && context.groupId === 'default')
-  )
-    params.set('group_id', context.groupId);
+  if (context.groupIds?.length) {
+    const defaultOnly =
+      section === 'library' &&
+      context.groupIds.length === 1 &&
+      context.groupIds[0] === 'default';
+    if (!defaultOnly)
+      for (const id of context.groupIds) params.append('group_id', id);
+  }
   if (context.query) params.set('q', context.query);
   if (context.mode !== 'keyword') params.set('mode', context.mode);
   if (context.tag) params.set('tag', context.tag);
@@ -199,7 +220,7 @@ export function collectionURL(
         : 'none',
     );
   if (page > 1) params.set('page', String(page));
-  return `/${section}${section === 'groups' && context.groupId ? `/${context.groupId}` : ''}${params.size ? `?${params}` : ''}`;
+  return `/${section}${section === 'groups' && context.groupIds?.[0] ? `/${context.groupIds[0]}` : ''}${params.size ? `?${params}` : ''}`;
 }
 
 export function assetURL(

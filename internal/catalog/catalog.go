@@ -449,7 +449,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_PAGINATION")
 		return
 	}
-	group, ok := s.requestGroup(w, r)
+	groups, ok := s.requestGroups(w, r)
 	if !ok {
 		return
 	}
@@ -485,12 +485,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		pageQuery = favoriteTargetsCTE + `,paged AS MATERIALIZED (SELECT a.id,ft.created_at AS favorite_at FROM catalog.display_assets a JOIN favorite_targets ft ON ft.asset_id=a.id ` + where + pageOrder + ` LIMIT $8 OFFSET $9)` + assetSelect(`TRUE`) + `JOIN paged p ON p.id=a.id ` + outerOrder
 	}
 	var total int
-	err = s.DB.QueryRow(r.Context(), countQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, group).Scan(&total)
+	err = s.DB.QueryRow(r.Context(), countQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, []string(groups)).Scan(&total)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), pageQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, group, options.limit, options.offset)
+	rows, err := s.DB.Query(r.Context(), pageQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, []string(groups), options.limit, options.offset)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -529,7 +529,7 @@ func (s *Service) duplicates(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_FAVORITES")
 		return
 	}
-	group, ok := s.requestGroup(w, r)
+	groups, ok := s.requestGroups(w, r)
 	if !ok {
 		return
 	}
@@ -544,7 +544,7 @@ func (s *Service) duplicates(w http.ResponseWriter, r *http.Request) {
 		sourceID = a.CompositeID
 	}
 	if len(a.BlobIDs) > 0 {
-		rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+displayed+` AND a.blob_ids && $2::text[] AND a.id<>$3 AND ($4::text[] IS NULL OR a.rating=ANY($4))`+filter+` ORDER BY a.created_at LIMIT 200`, user(r), a.BlobIDs, sourceID, ratings, group)
+		rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+displayed+` AND a.blob_ids && $2::text[] AND a.id<>$3 AND ($4::text[] IS NULL OR a.rating=ANY($4))`+filter+` ORDER BY a.created_at LIMIT 200`, user(r), a.BlobIDs, sourceID, ratings, []string(groups))
 		if err != nil {
 			platform.RespondError(w, err)
 			return

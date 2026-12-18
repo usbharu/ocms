@@ -87,10 +87,10 @@ func (s *Service) authorizeBlobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		GroupID   string   `json:"group_id"`
-		Favorites bool     `json:"favorites"`
-		IDs       []string `json:"blob_ids"`
-		AssetIDs  []string `json:"asset_ids"`
+		GroupID   contracts.GroupIDs `json:"group_id"`
+		Favorites bool               `json:"favorites"`
+		IDs       []string           `json:"blob_ids"`
+		AssetIDs  []string           `json:"asset_ids"`
 	}
 	if !platform.Decode(w, r, &in) {
 		return
@@ -105,7 +105,8 @@ func (s *Service) authorizeBlobs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if assetError(w, s.checkGroup(r.Context(), user(r), in.GroupID)) {
+	groups, ok := s.validateGroups(w, r, in.GroupID)
+	if !ok {
 		return
 	}
 	filter := ` AND ` + groupCondition(4)
@@ -126,7 +127,7 @@ func (s *Service) authorizeBlobs(w http.ResponseWriter, r *http.Request) {
  SELECT l.series_id FROM catalog.asset_originals o
  JOIN catalog.series_leaves l ON l.asset_id=o.asset_id
  WHERE o.blob_id=ANY($2::uuid[])
-) AND `+displayed+filter+` ORDER BY a.created_at DESC`, user(r), in.IDs, in.AssetIDs, in.GroupID)
+) AND `+displayed+filter+` ORDER BY a.created_at DESC`, user(r), in.IDs, in.AssetIDs, []string(groups))
 	if err != nil {
 		platform.RespondError(w, err)
 		return

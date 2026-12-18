@@ -163,6 +163,10 @@ func TestGroupsDatabase(t *testing.T) {
 	list("/api/v1/assets?group_id="+g, owner, []string{a}, 1)
 	list("/api/v1/assets?group_id="+h+"&limit=1&offset=1", owner, []string{}, 1)
 	list("/api/v1/assets?group_id=all", owner, []string{a, b, c}, 3)
+	list("/api/v1/assets?group_id=default&group_id="+g, owner, []string{a, b, c}, 3)
+	list("/api/v1/assets?group_id="+g+"&group_id="+h, owner, []string{a}, 1)
+	list("/api/v1/assets?group_id="+g+"&group_id="+g, owner, []string{a}, 1)
+	call(cat.URL, "GET", "/api/v1/assets?group_id=all&group_id="+g, owner, nil, 400, "")
 	list("/api/v1/assets", owner, []string{a, b, c}, 3)
 	save(b, other, []string{g}, 404)
 	exec(`INSERT INTO catalog.grants(asset_id,principal_id,permission) VALUES($1,$2,'read')`, a, other)
@@ -180,10 +184,20 @@ func TestGroupsDatabase(t *testing.T) {
 	if len(hits.Assets) != 1 || hits.Assets[0].ID != a {
 		t.Fatal("shared Blob leaked membership")
 	}
+	json.Unmarshal(call(cat.URL, "POST", "/internal/authorize-blobs", owner, map[string]any{"blob_ids": []string{blob}, "group_id": []string{g, h}}, 200, ""), &hits)
+	if len(hits.Assets) != 1 || hits.Assets[0].ID != a {
+		t.Fatal("multi-group authorization lost membership")
+	}
+	call(cat.URL, "POST", "/internal/authorize-blobs", owner, map[string]any{"blob_ids": []string{blob}, "group_id": []string{"all", g}}, 400, "")
 	json.Unmarshal(call(srch.URL, "POST", "/api/v1/search", owner, map[string]any{"query": "groups-token", "mode": "keyword", "group_id": g, "limit": 1}, 200, ""), &hits)
 	if len(hits.Assets) != 1 || hits.Assets[0].ID != a {
 		t.Fatal("search lost group scope")
 	}
+	json.Unmarshal(call(srch.URL, "POST", "/api/v1/search", owner, map[string]any{"query": "groups-token", "mode": "keyword", "group_id": []string{g, h}, "limit": 1}, 200, ""), &hits)
+	if len(hits.Assets) != 1 || hits.Assets[0].ID != a {
+		t.Fatal("search lost multi-group scope")
+	}
+	call(srch.URL, "POST", "/api/v1/search", owner, map[string]any{"query": "groups-token", "mode": "keyword", "group_id": []string{"all", g}, "limit": 1}, 400, "")
 	// Exercise indexed search and final scoped ranking with a shared Blob and lower-ranked membership.
 	for _, id := range []string{a, b} {
 		var blob string

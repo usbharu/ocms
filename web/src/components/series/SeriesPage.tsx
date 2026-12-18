@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { Asset } from '../../lib/assets';
+import { GroupScopeSelect } from '../groups/GroupScopeSelect';
 import { AssetViewer } from '../library/AssetViewer';
 import { FavoriteButton } from '../library/FavoriteButton';
 import { Thumbnail } from '../library/Thumbnail';
@@ -47,6 +48,7 @@ export function SeriesPage({ request }: { request: Request }) {
   const [kind, setKind] = useState<'collection' | 'composite'>('collection');
   const [name, setName] = useState('');
   const [query, setQuery] = useState('');
+  const [groupIds, setGroupIds] = useState<string[]>([]);
   const [candidates, setCandidates] = useState<Suggestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -151,6 +153,11 @@ export function SeriesPage({ request }: { request: Request }) {
         source_id: source,
         editing_id: id || '',
         query,
+        ...(groupIds.length > 0
+          ? {
+              group_id: groupIds.length === 1 ? groupIds[0] : groupIds,
+            }
+          : {}),
       }),
     })
       .then((value) => {
@@ -441,20 +448,27 @@ export function SeriesPage({ request }: { request: Request }) {
               </section>
               <section>
                 <h2>作品を追加</h2>
-                <label>
-                  タイトルを検索
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                <div className="series-candidate-search">
+                  <label>
+                    タイトルを検索
+                    <input
+                      type="search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </label>
+                  <GroupScopeSelect
+                    value={groupIds}
+                    onChange={setGroupIds}
+                    allowEmpty
                   />
-                </label>
-                <Button
-                  type="button"
-                  onClick={() => setCandidateSearch((value) => value + 1)}
-                >
-                  再検索
-                </Button>
+                  <Button
+                    type="button"
+                    onClick={() => setCandidateSearch((value) => value + 1)}
+                  >
+                    再検索
+                  </Button>
+                </div>
                 {candidateLoading ? (
                   <p role="status">候補を読み込み中…</p>
                 ) : candidateError ? (

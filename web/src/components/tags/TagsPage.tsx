@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { parseRoute } from '../../lib/routes';
+import { GroupScopeSelect } from '../groups/GroupScopeSelect';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { NativeSelect } from '../ui/native-select';
@@ -26,7 +27,7 @@ export function TagsPage({
   onOpen,
   kind = 'tags',
 }: {
-  onOpen: (tag: string) => void;
+  onOpen: (tag: string, groupIds?: string[]) => void;
   kind?: 'tags' | 'characters';
 }) {
   const label = kind === 'characters' ? 'キャラクター' : 'タグ';
@@ -35,7 +36,10 @@ export function TagsPage({
   const [params, setParams] = useSearchParams();
   const routeQuery = params.get('q') ?? '';
   const [query, setQuery] = useState(routeQuery);
-  const view: TagView = parseRoute(`/${kind}`, `?${params}`).tagView;
+  const route = parseRoute(`/${kind}`, `?${params}`);
+  const view: TagView = route.tagView;
+  const groupIds = route.context.groupIds ?? [];
+  const groupKey = groupIds.join(',');
   const rawSort = params.get('sort');
   const sort: TagSort = tagSorts.some((item) => item.id === rawSort)
     ? (rawSort as TagSort)
@@ -83,6 +87,13 @@ export function TagsPage({
     setParams(next);
   }
 
+  function setGroupIds(nextIds: string[]) {
+    const next = new URLSearchParams(params);
+    next.delete('group_id');
+    for (const id of nextIds) next.append('group_id', id);
+    setParams(next);
+  }
+
   const [data, setData] = useState<TagData | null>(null);
   const dataQuery = useRef<string | null>(null);
   const [error, setError] = useState(false);
@@ -98,6 +109,8 @@ export function TagsPage({
       try {
         const search = new URLSearchParams({ q: query.trim() });
         if (sort !== 'count') search.set('sort', sort);
+        for (const id of groupKey ? groupKey.split(',') : [])
+          search.append('group_id', id);
         const response = await fetch(`/api/v1/${kind}?${search}`, {
           signal: controller.signal,
         });
@@ -118,7 +131,7 @@ export function TagsPage({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [query, revision, kind, sort]);
+  }, [query, revision, kind, sort, groupKey]);
   return (
     <section
       className="tags-page"
@@ -137,6 +150,7 @@ export function TagsPage({
             placeholder={`${label}名`}
           />
         </div>
+        <GroupScopeSelect value={groupIds} onChange={setGroupIds} allowEmpty />
         <fieldset
           className="view-switch tag-controls"
           aria-label={`${label}の表示方法`}
@@ -229,14 +243,24 @@ export function TagsPage({
                       label={label}
                       data={data}
                       view={view}
-                      onOpen={onOpen}
+                      onOpen={(name) =>
+                        onOpen(name, groupIds.length ? groupIds : undefined)
+                      }
                     />
                   </Suspense>
                 ) : (
                   <ul className="tag-list">
                     {data.tags.map((tag) => (
                       <li key={tag.name}>
-                        <button type="button" onClick={() => onOpen(tag.name)}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpen(
+                              tag.name,
+                              groupIds.length ? groupIds : undefined,
+                            )
+                          }
+                        >
                           <span className="tag-main">
                             {kind === 'characters' && (
                               <CharacterIcon

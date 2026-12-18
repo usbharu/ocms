@@ -587,8 +587,118 @@ main {
   height: var(--space-3xl);
 }
 
+.search > .group-scope {
+  align-self: center;
+}
+
 .search > .ui-button {
   min-width: 5.5rem;
+  height: var(--space-3xl);
+}
+
+.group-scope {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.group-scope-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+  max-width: 15rem;
+  height: 36px;
+  padding: 0 var(--space-xs);
+  border: var(--rule-hair) solid var(--color-input);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.group-scope-trigger:hover {
+  background: var(--color-paper);
+}
+
+.group-scope-trigger:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  border-color: var(--color-ink-2);
+}
+
+.group-scope-trigger svg {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+}
+
+.group-scope-caption {
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.group-scope-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-scope-menu {
+  position: absolute;
+  top: calc(100% + var(--space-2xs));
+  right: 0;
+  z-index: var(--z-dropdown);
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 12rem;
+  max-width: min(20rem, calc(100vw - 2rem));
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule-strong);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper-2);
+  box-shadow: 0 8px 24px oklch(23% 0.022 158 / 0.16);
+}
+
+.group-scope-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-control);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.group-scope-option:hover {
+  background: var(--color-paper-3);
+}
+
+.group-scope-option input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--color-brand);
+}
+
+.group-scope-empty {
+  padding: var(--space-2xs) var(--space-xs);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.search .group-scope-trigger {
   height: var(--space-3xl);
 }
 
@@ -724,11 +834,7 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-.result-heading .result-actions {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-md);
+.result-heading .text-button {
   margin-left: auto;
 }
 
@@ -1703,7 +1809,8 @@ summary::marker {
   font-size: var(--text-xs);
 }
 
-.tags-toolbar > .ui-button {
+.tags-toolbar > .ui-button,
+.tags-toolbar > .group-scope .group-scope-trigger {
   height: var(--space-2xl);
   font-size: var(--text-xs);
 }
@@ -2026,6 +2133,42 @@ summary::marker {
   margin-bottom: var(--space-md);
   color: var(--color-muted);
   font-size: var(--text-xs);
+}
+
+.series-candidate-search {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+}
+
+.series-candidate-search > label {
+  flex: 1 1 12rem;
+  margin-bottom: 0;
+}
+
+.series-candidate-search > .group-scope .group-scope-trigger {
+  height: 36px;
+}
+
+.series-fields .series-candidate-search > label {
+  margin-bottom: 0;
+}
+
+.series-fields .group-scope-option {
+  display: flex;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.series-fields .group-scope-option input {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  accent-color: var(--color-brand);
 }
 
 .series-editor {
@@ -2560,6 +2703,27 @@ summary::marker {
   .search-options {
     max-width: 100%;
     flex: 1;
+  }
+
+  .search > .group-scope {
+    flex: 1 1 5rem;
+    min-width: 0;
+  }
+
+  .search .group-scope-trigger {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .search .group-scope-caption {
+    display: none;
+  }
+
+  .group-scope-menu {
+    right: auto;
+    left: 0;
+    min-width: min(14rem, calc(100vw - 2rem));
   }
 
   .search > .ui-button {

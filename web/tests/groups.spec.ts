@@ -19,7 +19,7 @@ async function setup(page: Page) {
     { group_id: groupId, name: '旅行', builtin: false },
   ];
   let ids = ['default', 'all', groupId];
-  const scopes: string[] = [];
+  const scopes: (string | string[])[] = [];
   const uploads: { group_id?: string }[] = [];
   await page.route('**/auth/config', (route) =>
     route.fulfill({ json: { development: true } }),
@@ -197,30 +197,52 @@ test('group search, comparison and history retain the scope', async ({
   ).toBeVisible();
 });
 
-test('group search can switch the target to all', async ({ page }) => {
+test('group search accepts multiple target groups with all exclusive', async ({
+  page,
+}) => {
   const state = await setup(page);
   await page.goto(`/groups/${groupId}`);
   await page.getByRole('searchbox', { name: '検索クエリ' }).fill('trip');
   await page.getByRole('combobox', { name: '検索方法' }).selectOption('hybrid');
+  await page.getByRole('button', { name: '対象グループ' }).click();
+  const travel = page.getByRole('checkbox', { name: '旅行', exact: true });
+  const base = page.getByRole('checkbox', { name: 'default', exact: true });
+  const all = page.getByRole('checkbox', { name: 'all', exact: true });
+  await expect(travel).toBeChecked();
+  await expect(base).not.toBeChecked();
+  await base.check();
+  await expect(travel).toBeChecked();
+  await all.check();
+  await expect(all).toBeChecked();
+  await expect(base).not.toBeChecked();
+  await expect(travel).not.toBeChecked();
+  await base.check();
+  await expect(all).not.toBeChecked();
+  await travel.check();
+  await expect(base).toBeChecked();
+  await expect(travel).toBeChecked();
   await page.getByRole('button', { name: '検索', exact: true }).click();
-  const switchButton = page.getByRole('button', {
-    name: 'allグループで検索',
-  });
-  await expect(switchButton).toBeVisible();
-  await switchButton.click();
-  await expect(page).toHaveURL(/\/groups\/all\?/);
   await expect(page).toHaveURL(/q=trip/);
   await expect(page).toHaveURL(/mode=hybrid/);
-  await expect.poll(() => state.scopes.at(-1)).toBe('all');
+  await expect(page).toHaveURL(new RegExp(`group_id=${groupId}`));
+  await expect(page).toHaveURL(/group_id=default/);
+  await expect.poll(() => state.scopes.at(-1)).toEqual([groupId, 'default']);
   await expect(page.getByRole('searchbox', { name: '検索クエリ' })).toHaveValue(
     'trip',
   );
   await expect(
+    page.getByRole('heading', { name: '旅行', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '対象グループ' }).click();
+  await all.check();
+  await expect(base).not.toBeChecked();
+  await expect(travel).not.toBeChecked();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(page).toHaveURL(/\/groups\/all\?/);
+  await expect.poll(() => state.scopes.at(-1)).toBe('all');
+  await expect(
     page.getByRole('heading', { name: 'all', exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'allグループで検索' }),
-  ).toHaveCount(0);
 });
 
 test('failed membership save retains edits for retry', async ({ page }) => {
