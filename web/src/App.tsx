@@ -1627,14 +1627,35 @@ export function App() {
                   </span>
                   {!related &&
                     (isResult || context.tag || context.character) && (
-                      <Button
-                        variant="link"
-                        type="button"
-                        className="text-button"
-                        onClick={reset}
-                      >
-                        検索を解除
-                      </Button>
+                      <div className="result-actions">
+                        {section === 'groups' &&
+                          context.groupId &&
+                          context.groupId !== 'all' && (
+                            <Button
+                              variant="link"
+                              type="button"
+                              className="text-button"
+                              onClick={() =>
+                                goCollection(
+                                  { ...context, groupId: 'all' },
+                                  1,
+                                  kind,
+                                  section,
+                                )
+                              }
+                            >
+                              allグループで検索
+                            </Button>
+                          )}
+                        <Button
+                          variant="link"
+                          type="button"
+                          className="text-button"
+                          onClick={reset}
+                        >
+                          検索を解除
+                        </Button>
+                      </div>
                     )}
                 </div>
                 {(related || personal) && recommendationFailed ? (

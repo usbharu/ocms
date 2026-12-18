@@ -197,6 +197,32 @@ test('group search, comparison and history retain the scope', async ({
   ).toBeVisible();
 });
 
+test('group search can switch the target to all', async ({ page }) => {
+  const state = await setup(page);
+  await page.goto(`/groups/${groupId}`);
+  await page.getByRole('searchbox', { name: '検索クエリ' }).fill('trip');
+  await page.getByRole('combobox', { name: '検索方法' }).selectOption('hybrid');
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  const switchButton = page.getByRole('button', {
+    name: 'allグループで検索',
+  });
+  await expect(switchButton).toBeVisible();
+  await switchButton.click();
+  await expect(page).toHaveURL(/\/groups\/all\?/);
+  await expect(page).toHaveURL(/q=trip/);
+  await expect(page).toHaveURL(/mode=hybrid/);
+  await expect.poll(() => state.scopes.at(-1)).toBe('all');
+  await expect(page.getByRole('searchbox', { name: '検索クエリ' })).toHaveValue(
+    'trip',
+  );
+  await expect(
+    page.getByRole('heading', { name: 'all', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'allグループで検索' }),
+  ).toHaveCount(0);
+});
+
 test('failed membership save retains edits for retry', async ({ page }) => {
   await setup(page);
   let fail = true;
