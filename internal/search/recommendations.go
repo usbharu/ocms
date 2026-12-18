@@ -142,6 +142,11 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_RATING")
 		return
 	}
+	groups, err := contracts.NormalizeGroupIDs(r.URL.Query()["group_id"])
+	if err != nil {
+		platform.Error(w, 400, "INVALID_GROUP")
+		return
+	}
 	ctx, end := platform.Span(r.Context(), "search.recommendations")
 	defer end()
 	r = r.WithContext(ctx)
@@ -155,7 +160,7 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var dataset contracts.RecommendationDataset
-	if err := platform.Call(ctx, "GET", s.Catalog+"/internal/recommendation-dataset?"+strings.TrimPrefix(groupQuery(r.URL.Query().Get("group_id")), "&"), principal, nil, &dataset); err != nil {
+	if err := platform.Call(ctx, "GET", s.Catalog+"/internal/recommendation-dataset?"+strings.TrimPrefix(groupQuery(groups), "&"), principal, nil, &dataset); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -185,7 +190,9 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 		var authorized struct {
 			Assets []catalog.Asset `json:"assets"`
 		}
-		input["group_id"] = r.URL.Query().Get("group_id")
+		if len(groups) > 0 {
+			input["group_id"] = groups.Value()
+		}
 		if err = platform.Call(ctx, "POST", s.Catalog+"/internal/authorize-blobs", principal, input, &authorized); err != nil {
 			platform.RespondError(w, err)
 			return

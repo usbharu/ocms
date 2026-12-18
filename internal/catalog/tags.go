@@ -142,6 +142,10 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
 		platform.Error(w, 400, "INVALID_SORT")
 		return
 	}
+	groups, ok := s.requestGroups(w, r)
+	if !ok {
+		return
+	}
 	visibleExtra := ""
 	iconCTEs := ""
 	iconJoin := ""
@@ -164,7 +168,7 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
 	}
 	query := `WITH visible AS MATERIALIZED (
  SELECT DISTINCT a.id::text AS id,t.name,a.created_at` + visibleExtra + ` FROM catalog.display_assets a ` + source + `
- WHERE ` + displayed + ` AND btrim(t.name)<>''
+ WHERE ` + displayed + ` AND ` + groupCondition(3) + ` AND btrim(t.name)<>''
  ), counts AS MATERIALIZED (
  SELECT name,count(*) AS asset_count,min(created_at) AS earliest_at,max(created_at) AS latest_at
  FROM visible WHERE strpos(lower(name),lower($2))>0 GROUP BY name
@@ -193,13 +197,13 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
 		}
 		defer tx.Rollback(r.Context())
 		if err = ensureCharacterIcons(r.Context(), tx, user(r), ""); err == nil {
-			err = tx.QueryRow(r.Context(), query, user(r), r.URL.Query().Get("q")).Scan(&result)
+			err = tx.QueryRow(r.Context(), query, user(r), r.URL.Query().Get("q"), []string(groups)).Scan(&result)
 		}
 		if err == nil {
 			err = tx.Commit(r.Context())
 		}
 	} else {
-		err = s.DB.QueryRow(r.Context(), query, user(r), r.URL.Query().Get("q")).Scan(&result)
+		err = s.DB.QueryRow(r.Context(), query, user(r), r.URL.Query().Get("q"), []string(groups)).Scan(&result)
 	}
 	if err != nil {
 		platform.RespondError(w, err)

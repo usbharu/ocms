@@ -78,13 +78,20 @@ type seriesSuggestion struct {
 
 func (s *Service) seriesSuggestions(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Kind      string   `json:"kind"`
-		MemberIDs []string `json:"member_ids"`
-		SourceID  string   `json:"source_id"`
-		EditingID string   `json:"editing_id"`
-		Query     string   `json:"query"`
+		Kind      string             `json:"kind"`
+		MemberIDs []string           `json:"member_ids"`
+		SourceID  string             `json:"source_id"`
+		EditingID string             `json:"editing_id"`
+		Query     string             `json:"query"`
+		GroupID   contracts.GroupIDs `json:"group_id"`
+		GroupIDs  contracts.GroupIDs `json:"group_ids"`
 	}
 	if !platform.Decode(w, r, &in) {
+		return
+	}
+	groups, err := contracts.NormalizeGroupIDs(append(append([]string{}, in.GroupID...), in.GroupIDs...))
+	if err != nil {
+		platform.Error(w, 400, "INVALID_GROUP")
 		return
 	}
 	if len(in.MemberIDs) > 1500 {
@@ -124,6 +131,9 @@ func (s *Service) seriesSuggestions(w http.ResponseWriter, r *http.Request) {
 		blobIDs = append(blobIDs, blob)
 	}
 	payload := map[string]any{"kind": in.Kind, "member_ids": in.MemberIDs, "editing_id": in.EditingID, "query": in.Query, "blob_ids": blobIDs}
+	if len(groups) > 0 {
+		payload["group_id"] = groups.Value()
+	}
 	if err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/series-candidates", principal, payload, &candidates); err != nil {
 		platform.RespondError(w, err)
 		return

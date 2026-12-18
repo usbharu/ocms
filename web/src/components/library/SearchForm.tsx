@@ -1,4 +1,5 @@
 import type { Mode } from '../../lib/assets';
+import { type GroupOption, GroupScopeSelect } from '../groups/GroupScopeSelect';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { NativeSelect } from '../ui/native-select';
@@ -6,16 +7,24 @@ import { NativeSelect } from '../ui/native-select';
 export function SearchForm({
   query,
   mode,
+  groupIds,
+  groups,
+  allowEmptyGroups = false,
   searching,
   onQueryChange,
   onModeChange,
+  onGroupIdsChange,
   onSearch,
 }: {
   query: string;
   mode: Mode;
+  groupIds: string[];
+  groups?: GroupOption[];
+  allowEmptyGroups?: boolean;
   searching: boolean;
   onQueryChange: (query: string) => void;
   onModeChange: (mode: Mode) => void;
+  onGroupIdsChange: (groupIds: string[]) => void;
   onSearch: () => void;
 }) {
   return (
@@ -63,6 +72,12 @@ export function SearchForm({
         <option value="semantic">意味</option>
         <option value="hybrid">キーワード＋意味</option>
       </NativeSelect>
+      <GroupScopeSelect
+        value={groupIds}
+        onChange={onGroupIdsChange}
+        allowEmpty={allowEmptyGroups}
+        groups={groups}
+      />
       <Button variant="outline" type="submit">
         {searching ? '検索中…' : '検索'}
       </Button>

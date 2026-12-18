@@ -74,6 +74,7 @@ type ExplorationSnapshot = {
   kind: Kind;
   query: string;
   mode: Mode;
+  groupIds: string[];
   hashStatus: HashStatus | null;
 };
 
@@ -154,6 +155,7 @@ export function App() {
   const [seriesEditable, setSeriesEditable] = useState(false);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<Mode>('keyword');
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [context, setContext] = useState<SearchContext>(allFiles);
   const [kind, setKind] = useState<Kind>('all');
   const [view, setView] = useState<View>(savedView);
@@ -245,11 +247,10 @@ export function App() {
           recommendationStatus: res.status,
         };
       } else if (next.source) {
-        const params = new URLSearchParams({
-          ...(next.groupId ? { group_id: next.groupId } : {}),
-          ...(next.favorites ? { favorites: 'true' } : {}),
-          ...(next.ratings ? { ratings: next.ratings.join(',') } : {}),
-        });
+        const params = new URLSearchParams();
+        for (const id of next.groupIds ?? []) params.append('group_id', id);
+        if (next.favorites) params.set('favorites', 'true');
+        if (next.ratings) params.set('ratings', next.ratings.join(','));
         res = await request(
           `/api/v1/assets/${next.source.asset_id}/${next.mode === 'recommendation' ? 'recommendations' : next.mode === 'perceptual' ? 'similar' : 'duplicates'}${params.size ? `?${params}` : ''}`,
         );
@@ -257,7 +258,14 @@ export function App() {
         res = await request('/api/v1/search', {
           method: 'POST',
           body: JSON.stringify({
-            group_id: next.groupId,
+            ...(next.groupIds?.length
+              ? {
+                  group_id:
+                    next.groupIds.length === 1
+                      ? next.groupIds[0]
+                      : next.groupIds,
+                }
+              : {}),
             query: next.query,
             mode: next.mode,
             limit: 200,
@@ -270,17 +278,16 @@ export function App() {
           }),
         });
       } else {
-        const params = new URLSearchParams({
-          ...(next.groupId ? { group_id: next.groupId } : {}),
-          ...(next.favorites ? { favorites: 'true' } : {}),
-          ...(next.tag ? { tag: next.tag } : {}),
-          ...(next.character ? { character: next.character } : {}),
-          ...(next.ratings ? { ratings: next.ratings.join(',') } : {}),
-          ...(next.sort ? { sort: next.sort } : {}),
-          limit: String(pageSize),
-          offset: String((nextPage - 1) * pageSize),
-          ...(nextKind !== 'all' ? { kind: nextKind } : {}),
-        });
+        const params = new URLSearchParams();
+        for (const id of next.groupIds ?? []) params.append('group_id', id);
+        if (next.favorites) params.set('favorites', 'true');
+        if (next.tag) params.set('tag', next.tag);
+        if (next.character) params.set('character', next.character);
+        if (next.ratings) params.set('ratings', next.ratings.join(','));
+        if (next.sort) params.set('sort', next.sort);
+        params.set('limit', String(pageSize));
+        params.set('offset', String((nextPage - 1) * pageSize));
+        if (nextKind !== 'all') params.set('kind', nextKind);
         res = await request(`/api/v1/assets?${params}`);
         if (
           version === requestVersion.current &&
@@ -455,6 +462,7 @@ export function App() {
     kind,
     query,
     mode,
+    groupIds: selectedGroupIds,
     hashStatus,
   });
   liveSnapshot.current = {
@@ -466,6 +474,7 @@ export function App() {
     kind,
     query,
     mode,
+    groupIds: selectedGroupIds,
     hashStatus,
   };
 
@@ -525,7 +534,7 @@ export function App() {
     }
     if (route.section === 'series') snapshots.current.clear();
     if (
-      (route.section === 'groups' && !route.context.groupId) ||
+      (route.section === 'groups' && !route.context.groupIds?.length) ||
       route.section === 'series' ||
       route.section === 'tags' ||
       route.section === 'characters'
@@ -547,6 +556,7 @@ export function App() {
           ? 'keyword'
           : route.context.mode),
     );
+    setSelectedGroupIds(cached?.groupIds ?? route.context.groupIds ?? []);
     const load = async () => {
       let next = {
         ...route.context,
@@ -711,12 +721,28 @@ export function App() {
   ) {
     if (
       nextSection === section &&
-      (section === 'library' || section === 'groups')
+      (section === 'library' || section === 'groups' || section === 'favorites')
     )
-      next = { ...next, groupId: next.groupId ?? context.groupId };
+      next = { ...next, groupIds: next.groupIds ?? context.groupIds };
+    const pageGroup = context.groupIds?.[0];
+    if (
+      nextSection === 'groups' &&
+      next.groupIds &&
+      pageGroup &&
+      next.groupIds.includes(pageGroup) &&
+      next.groupIds[0] !== pageGroup
+    )
+      next = {
+        ...next,
+        groupIds: [
+          pageGroup,
+          ...next.groupIds.filter((id) => id !== pageGroup),
+        ],
+      };
     snapshots.current.set(location.key, liveSnapshot.current);
     capturedSnapshot.current = location.key;
     setContext(next);
+    setSelectedGroupIds(next.groupIds ?? []);
     setKind(nextKind);
     setPage(nextPage);
     setSearching(true);
@@ -958,20 +984,18 @@ export function App() {
         .find((task) => task.state === 'completed')?.session?.asset_id;
       if (lastAsset) {
         const asset = await request(`/api/v1/assets/${lastAsset}`);
+        const destination =
+          tasks.find((task) => task.session?.asset_id === lastAsset)?.groupId ??
+          'default';
         loadedCollection.current = '';
         navigate(
           assetURL(
             asset.asset_id,
             false,
-            (tasks.find((task) => task.session?.asset_id === lastAsset)
-              ?.groupId ?? 'default') === 'default'
-              ? 'library'
-              : 'groups',
+            destination === 'default' ? 'library' : 'groups',
             {
               ...allFiles,
-              groupId:
-                tasks.find((task) => task.session?.asset_id === lastAsset)
-                  ?.groupId ?? 'default',
+              groupIds: [destination],
             },
             1,
             'all',
@@ -990,7 +1014,7 @@ export function App() {
     if (uploadRunning.current) return;
     const tasks: UploadTask[] = files.map((file) => ({
       id: crypto.randomUUID(),
-      groupId: context.groupId ?? 'default',
+      groupId: context.groupIds?.[0] ?? 'default',
       file,
       state: 'waiting',
       progress: 0,
@@ -1014,7 +1038,11 @@ export function App() {
   }
 
   const reset = () => {
-    goCollection({ ...allFiles, favorites: section === 'favorites' });
+    goCollection({
+      ...allFiles,
+      favorites: section === 'favorites',
+      groupIds: context.groupIds,
+    });
   };
 
   const compare = (comparison: Mode) => {
@@ -1026,7 +1054,7 @@ export function App() {
         source: selected,
         ratings: context.ratings,
         favorites: context.favorites,
-        groupId: context.groupId,
+        groupIds: context.groupIds,
       },
       1,
       'all',
@@ -1056,7 +1084,7 @@ export function App() {
         collectionURL(section, {
           ...allFiles,
           favorites: context.favorites,
-          groupId: context.groupId,
+          groupIds: context.groupIds,
           personalized: section === 'recommendations',
         }),
         { replace: true },
@@ -1182,20 +1210,29 @@ export function App() {
       query: query.trim(),
       favorites: section === 'favorites',
       ratings: context.ratings,
+      groupIds: selectedGroupIds,
     });
   }
 
-  function openMetadataFilter(field: 'tag' | 'character', name: string) {
+  function openMetadataFilter(
+    field: 'tag' | 'character',
+    name: string,
+    groupIds?: string[],
+  ) {
     goCollection(
       {
         mode: 'keyword',
         query: '',
         [field]: name,
         sort: context.sort,
-        groupId:
-          section === 'library' || section === 'groups'
-            ? context.groupId
-            : undefined,
+        groupIds:
+          groupIds ??
+          (section === 'library' ||
+          section === 'groups' ||
+          section === 'tags' ||
+          section === 'characters'
+            ? context.groupIds
+            : undefined),
       },
       1,
       'all',
@@ -1373,7 +1410,7 @@ export function App() {
             ? {
                 ...allFiles,
                 favorites: context.favorites,
-                groupId: context.groupId,
+                groupIds: context.groupIds,
               }
             : context,
           page,
@@ -1396,7 +1433,7 @@ export function App() {
         {me &&
           (section === 'library' || section === 'groups') &&
           !related &&
-          (section !== 'groups' || context.groupId) && (
+          (section !== 'groups' || context.groupIds?.length) && (
             <UploadControl
               uploadInput={uploadInput}
               busy={progress !== null}
@@ -1451,13 +1488,13 @@ export function App() {
               to={collectionURL(section, {
                 ...allFiles,
                 favorites: section === 'favorites',
-                groupId: context.groupId,
+                groupIds: context.groupIds,
               })}
             >
               一覧に戻る
             </Link>
           </section>
-        ) : section === 'groups' && !route.context.groupId ? (
+        ) : section === 'groups' && !route.context.groupIds?.length ? (
           <GroupsPage request={request} />
         ) : route.section === 'series' ? (
           <Suspense
@@ -1480,10 +1517,11 @@ export function App() {
             <TagsPage
               key={section}
               kind={section}
-              onOpen={(name) =>
+              onOpen={(name, groupIds) =>
                 openMetadataFilter(
                   section === 'characters' ? 'character' : 'tag',
                   name,
+                  groupIds,
                 )
               }
             />
@@ -1491,7 +1529,7 @@ export function App() {
         ) : (
           <>
             {section === 'groups' && (
-              <GroupHeading groupId={context.groupId} request={request} />
+              <GroupHeading groupId={context.groupIds?.[0]} request={request} />
             )}
             {!related && (
               <h1 className="visually-hidden">
@@ -1522,9 +1560,12 @@ export function App() {
                   <SearchForm
                     query={query}
                     mode={mode}
+                    groupIds={selectedGroupIds}
+                    allowEmptyGroups={section === 'favorites'}
                     searching={searching}
                     onQueryChange={setQuery}
                     onModeChange={setMode}
+                    onGroupIdsChange={setSelectedGroupIds}
                     onSearch={search}
                   />
                 )}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ocms/internal/catalog"
+	"ocms/internal/contracts"
 )
 
 func TestAudioAlignmentAndSignedFingerprint(t *testing.T) {
@@ -74,7 +75,7 @@ func TestFavoriteAndGroupScopeBeforeResultLimit(t *testing.T) {
 			req := httptest.NewRequest("POST", "/api/v1/search", nil)
 			req.Header.Set("X-Principal", "alice")
 			rec := httptest.NewRecorder()
-			s.respond(rec, req, query{Mode: mode, Favorites: true, Limit: 1, GroupID: "default"}, map[string]candidate{
+			s.respond(rec, req, query{Mode: mode, Favorites: true, Limit: 1, GroupID: contracts.GroupIDs{"default"}}, map[string]candidate{
 				"hidden-blob":   {blob: "hidden-blob", content: "private snippet", rank: 10},
 				"favorite-blob": {blob: "favorite-blob", content: "visible snippet", rank: 1},
 			}, []catalog.Asset{{ID: "hidden"}, {ID: "favorite"}})

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"ocms/internal/contracts"
 	"ocms/internal/platform"
 )
 
@@ -29,14 +30,15 @@ func (s *Service) groupRoutes(m *http.ServeMux) {
 }
 
 // Group membership never grants access. Apply this alongside displayed/allowed.
+// A nil or empty list keeps the unscoped legacy behaviour; multiple IDs are a union.
 func groupCondition(index int) string {
-	p := fmt.Sprintf("$%d", index)
-	return ` (` + p + `='' OR (` + p + `='all' AND a.series_kind='') OR
+	p := fmt.Sprintf("$%d::text[]", index)
+	return ` (` + p + ` IS NULL OR cardinality(` + p + `)=0 OR ('all'=ANY(` + p + `) AND a.series_kind='') OR
  EXISTS (
   SELECT 1 FROM catalog.assets d
   WHERE d.id=a.id AND d.deleted_at IS NULL
   AND (d.owner_id=$1 OR EXISTS(SELECT 1 FROM catalog.grants dg WHERE dg.asset_id=d.id AND dg.principal_id=$1))
-  AND ((` + p + `='default' AND NOT EXISTS(SELECT 1 FROM catalog.default_group_exclusions e WHERE e.principal_id=$1 AND e.asset_id=d.id)) OR EXISTS(SELECT 1 FROM catalog.asset_groups g WHERE g.principal_id=$1 AND g.asset_id=d.id AND g.group_id::text=` + p + `))
+  AND (('default'=ANY(` + p + `) AND NOT EXISTS(SELECT 1 FROM catalog.default_group_exclusions e WHERE e.principal_id=$1 AND e.asset_id=d.id)) OR EXISTS(SELECT 1 FROM catalog.asset_groups g WHERE g.principal_id=$1 AND g.asset_id=d.id AND g.group_id::text=ANY(` + p + `)))
  )
 )`
 }
@@ -52,17 +54,26 @@ func (s *Service) checkGroup(ctx context.Context, principal, id string) error {
 	return s.DB.QueryRow(ctx, `SELECT id FROM catalog.content_groups WHERE id=$1 AND principal_id=$2`, id, principal).Scan(&found)
 }
 
-func (s *Service) requestGroup(w http.ResponseWriter, r *http.Request) (string, bool) {
-	values, present := r.URL.Query()["group_id"]
-	if present && (len(values) != 1 || values[0] == "") {
+func (s *Service) validateGroups(w http.ResponseWriter, r *http.Request, values []string) (contracts.GroupIDs, bool) {
+	ids, err := contracts.NormalizeGroupIDs(values)
+	if err != nil {
 		platform.Error(w, 400, "INVALID_GROUP")
-		return "", false
+		return nil, false
 	}
-	id := r.URL.Query().Get("group_id")
-	if assetError(w, s.checkGroup(r.Context(), user(r), id)) {
-		return "", false
+	for _, id := range ids {
+		if assetError(w, s.checkGroup(r.Context(), user(r), id)) {
+			return nil, false
+		}
 	}
-	return id, true
+	return ids, true
+}
+
+func (s *Service) requestGroups(w http.ResponseWriter, r *http.Request) (contracts.GroupIDs, bool) {
+	values, present := r.URL.Query()["group_id"]
+	if !present {
+		return nil, true
+	}
+	return s.validateGroups(w, r, values)
 }
 
 func groupError(w http.ResponseWriter, err error) bool {

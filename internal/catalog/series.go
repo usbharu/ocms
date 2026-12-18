@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"ocms/internal/contracts"
 	"ocms/internal/platform"
 )
 
@@ -308,11 +309,12 @@ func (s *Service) seriesCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Kind      string   `json:"kind"`
-		MemberIDs []string `json:"member_ids"`
-		EditingID string   `json:"editing_id"`
-		Query     string   `json:"query"`
-		BlobIDs   []string `json:"blob_ids"`
+		Kind      string             `json:"kind"`
+		MemberIDs []string           `json:"member_ids"`
+		EditingID string             `json:"editing_id"`
+		Query     string             `json:"query"`
+		BlobIDs   []string           `json:"blob_ids"`
+		GroupID   contracts.GroupIDs `json:"group_id"`
 	}
 	if !platform.Decode(w, r, &in) {
 		return
@@ -337,6 +339,10 @@ func (s *Service) seriesCandidates(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_REQUEST")
 		return
 	}
+	groups, ok := s.validateGroups(w, r, in.GroupID)
+	if !ok {
+		return
+	}
 	// Reject inaccessible seeds before they can influence suggestions.
 	for _, id := range in.MemberIDs {
 		a, e := s.readable(r.Context(), id, user(r))
@@ -358,7 +364,7 @@ func (s *Service) seriesCandidates(w http.ResponseWriter, r *http.Request) {
  AND (cardinality($2::uuid[])=0 OR NOT EXISTS(
  SELECT principal_id,permission FROM catalog.grants WHERE asset_id=a.id EXCEPT SELECT principal_id,permission FROM catalog.grants WHERE asset_id=($2::uuid[])[1]) AND NOT EXISTS(
  SELECT principal_id,permission FROM catalog.grants WHERE asset_id=($2::uuid[])[1] EXCEPT SELECT principal_id,permission FROM catalog.grants WHERE asset_id=a.id))
- AND ($4='' OR strpos(lower(a.filename),lower($4))>0) ORDER BY (a.blob_ids && $6::text[]) DESC, (a.tags && coalesce((SELECT tags FROM catalog.display_assets WHERE id=($2::uuid[])[1]),'{}')) DESC,a.created_at DESC,a.id LIMIT 1000`, user(r), in.MemberIDs, in.Kind, in.Query, in.EditingID, in.BlobIDs)
+ AND ($4='' OR strpos(lower(a.filename),lower($4))>0) AND `+groupCondition(7)+` ORDER BY (a.blob_ids && $6::text[]) DESC, (a.tags && coalesce((SELECT tags FROM catalog.display_assets WHERE id=($2::uuid[])[1]),'{}')) DESC,a.created_at DESC,a.id LIMIT 1000`, user(r), in.MemberIDs, in.Kind, in.Query, in.EditingID, in.BlobIDs, []string(groups))
 	if err != nil {
 		platform.RespondError(w, err)
 		return
