@@ -34,7 +34,7 @@ Blobを共有しても、AssetごとのACL・ファイル名・タグは独立�
 
 ## 開発環境を起動する
 
-必要環境はDocker Engine、Docker Compose v2以降、Python 3.9以降。ホストでGoを検証する場合はGo 1.26以降、SPAをビルドする場合はNode.js 24以降を使う。以下はリポジトリルートで実行する。
+必要環境はDocker Engine、Docker Compose v2以降、Python 3.9以降。ホストでGoを検証する場合はGo 1.26以降、SPAをビルドする場合はNode.js 26以降を使う。以下はリポジトリルートで実行する。
 
 ```sh
 python3 scripts/dev-init.py

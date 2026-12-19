@@ -25,7 +25,7 @@ mkdir -p .cache/buildx
 BUILDX_CONFIG="$PWD/.cache/buildx" docker compose build
 ```
 
-S3互換ストレージにはSeaweedFS 4.51の `mini` を使います（[公式の起動手順](https://github.com/seaweedfs/seaweedfs/wiki/Quick-Start-with-weed-mini)）。アプリケーション側はMinIO Go SDKでS3 APIを利用し、特定ストレージ製品への依存はTransfer内に限定します。
+S3互換ストレージにはSeaweedFS 4.58の `mini` を使います（[公式の起動手順](https://github.com/seaweedfs/seaweedfs/wiki/Quick-Start-with-weed-mini)）。アプリケーション側はMinIO Go SDKでS3 APIを利用し、特定ストレージ製品への依存はTransfer内に限定します。
 
 ヘッダー内の「ライブラリ」「タグ」で画面を切り替えます。「タグ」ではタグ名の検索と一覧・ワードクラウド・グラフの切り替えを利用できます。被リンク数は閲覧できるファイルのうち、そのタグが付いた件数です。多いほどクラウドの文字とグラフの円が大きくなり、線は同じファイルに付いたタグ同士を結びます。タグを選ぶと対応するファイル一覧へ移動します（グラフでは選択後に「ファイルを表示」）。キーボードでは「タグを選択」と「ファイルを表示」も利用できます。一覧・クラウドは上位200タグ、グラフは上位60タグを表示し、検索で絞り込めます。
 
@@ -39,7 +39,7 @@ GitHub Actionsの `CI` は、ブランチへのpushとPull Requestで次を実�
 
 - Go：`go test -race ./...`、`go vet ./...`、`govulncheck`（Goのバージョンは `go.mod` に従う）。
 - DB移行：実PostgreSQLの使い捨てコンテナで `scripts/migration-integration.py` を実行し、適用・排他・復旧・Composeの起動抑止を確認します。
-- SPA：Node.js 24で `npm ci`、`npm audit --audit-level=high`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
+- SPA：Node.js 26で `npm ci`、`npm audit --audit-level=high`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
 - Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`、`pip-audit`。モデルのダウンロードは不要です。
 - Docker：アプリ・Worker・Recommender・CPU版Runtime・CUDA版Runtime・PostgreSQLの6イメージを `linux/amd64` 向けにビルドし、Trivyで脆弱性を検査します。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
 
@@ -155,7 +155,7 @@ GOPATH="$PWD/.cache/go" GOMODCACHE="$PWD/.cache/go-mod" GOCACHE="$PWD/.cache/go-
 GOPATH="$PWD/.cache/go" GOMODCACHE="$PWD/.cache/go-mod" GOCACHE="$PWD/.cache/go-build" go vet ./...
 ```
 
-フロントエンドだけをビルドする場合はNode.js 24以降を使います。
+フロントエンドだけをビルドする場合はNode.js 26以降を使います。
 
 ```sh
 cd web
@@ -183,7 +183,7 @@ UI部品は [shadcn/ui](https://ui.shadcn.com/) を使い、ソースを `web/sr
 
 ### Storybookでコンポーネントを確認する
 
-Node.js 24以降を使い、`web/` で実行します。開発スタックやログインは不要です。
+Node.js 26以降を使い、`web/` で実行します。開発スタックやログインは不要です。
 
 ```sh
 npm ci
@@ -308,7 +308,7 @@ RuntimeはW3C `traceparent` を引き継ぎ、`runtime.requests` と `http.serve
 
 ## DBマイグレーションと更新
 
-[golang-migrate](https://github.com/golang-migrate/migrate/tree/v4.19.1) v4.19.1をGoライブラリとして利用します。`migrate` サービスが `ocms migrate up` を実行し、`public.schema_migrations` にバージョンとdirty状態を管理します。番号順の実行、DBロック、適用済みの判定、dirty状態はgolang-migrateが担当します。アプリ側のコードは環境変数・既存DBの初回登録・ログの秘匿処理を接続します。管理接続にはロール・拡張の作成と、接続単位のログ設定を変更できる権限が必要です。
+[golang-migrate](https://github.com/golang-migrate/migrate/tree/v4.20.1) v4.20.1をGoライブラリとして利用します。`migrate` サービスが `ocms migrate up` を実行し、`public.schema_migrations` にバージョンとdirty状態を管理します。番号順の実行、DBロック、適用済みの判定、dirty状態はgolang-migrateが担当します。アプリ側のコードは環境変数・既存DBの初回登録・ログの秘匿処理を接続します。管理接続にはロール・拡張の作成と、接続単位のログ設定を変更できる権限が必要です。
 
 空のDBでは `docker compose up -d --wait` が全SQLを適用してからCatalogを起動します。Transfer・Search・Worker・BFFはCatalogを経由して待ち、検証用OIDC BFFも `migrate` の正常終了を待ちます。移行に失敗すると新しいアプリは起動しません。DBの管理資格情報は `migrate` とPostgreSQLだけに渡し、通常サービスのDBロール分離は維持します。
 
@@ -593,7 +593,7 @@ docker compose up -d --wait transfer
 docker compose exec transfer ocms reconcile
 ```
 
-確定後にAsset参照がなくなったBlobを削除するGC、Upload期限切れAssetの清掃、DB/S3バックアップは未実装です。論理削除だけでは物理容量は解放しません。
+確定後にAsset参照がなくなったBlobは、Transferの定期メンテナンスが未参照期間を確認して削除予定へ移し、既定24時間の猶予後に再確認してS3とCatalog・Media・Searchの関連行を回収します（`GC_GRACE_SECONDS` で変更、手動は `docker compose exec transfer ocms gc`）。期限切れUpload Session・配送済みOutbox・古いJobとチェックポイントも同メンテナンスで整理します。DB/S3バックアップは未実装のため、運用側で用意してください。
 
 ## 構成と開発規約
 
