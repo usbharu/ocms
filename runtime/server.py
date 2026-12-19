@@ -12,6 +12,8 @@ import threading
 from contextlib import ExitStack
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from embedding_onnx import EmbeddingModel, MODEL_ID, REVISION, ARTIFACT_REVISION
 from whisper_onnx import WhisperModel
@@ -33,6 +35,15 @@ if not 1 <= INFERENCE_THREADS <= 32:
     raise ValueError('Invalid INFERENCE_THREADS')
 if os.environ.get('ASR_MODEL', 'tiny') != 'tiny':
     raise ValueError('ONNX ASR currently requires ASR_MODEL=tiny')
+
+
+MAX_IMAGE_PIXELS = 16_777_216
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # FastAPI's default validation response includes private input values.
+    return JSONResponse(status_code=422, content={'error': 'INVALID_REQUEST'})
 
 
 # glibc otherwise retains large CPU inference allocations across differently sized pages.
@@ -59,11 +70,13 @@ class Input(BaseModel):
 def decode_image(encoded):
     from PIL import Image
     with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
+        if image.width <= 0 or image.height <= 0 or image.width * image.height > MAX_IMAGE_PIXELS:
+            raise ValueError('image dimensions exceeded')
         return image.convert('RGB')
 
 
 @app.get('/healthz')
-def health():
+async def health():
     return {'status': 'ok', 'model_id': MODEL_ID, 'revision': REVISION, 'loaded': model is not None,
             'inference_dtype': INFERENCE_DTYPE, 'inference_threads': INFERENCE_THREADS,
             'inference_backend': 'onnxruntime', 'artifact_revision': ARTIFACT_REVISION}
@@ -142,13 +155,16 @@ def faces(item: Input, x_service_token: str | None = Header(default=None)):
         from PIL import Image
         from face import FaceDetector, MODEL_ID as FACE_MODEL, REVISION as FACE_REVISION
         with lock:
-            if face_detector is None:
-                face_detector = FaceDetector(INFERENCE_THREADS)
-            with Image.open(io.BytesIO(base64.b64decode(item.data, validate=True))) as image:
-                if image.width * image.height > 16_777_216:
-                    raise ValueError('image dimensions exceeded')
-                batches = face_detector.predict(image)
-            return {'faces': batches, 'model_id': FACE_MODEL, 'model_revision': FACE_REVISION}
+            try:
+                if face_detector is None:
+                    face_detector = FaceDetector(INFERENCE_THREADS)
+                with Image.open(io.BytesIO(base64.b64decode(item.data, validate=True))) as image:
+                    if image.width * image.height > MAX_IMAGE_PIXELS:
+                        raise ValueError('image dimensions exceeded')
+                    batches = face_detector.predict(image)
+                return {'faces': batches, 'model_id': FACE_MODEL, 'model_revision': FACE_REVISION}
+            finally:
+                release_memory()
     except Exception as error:
         logger.warning('face_detection_failed exception_type=%s', type(error).__name__)
         raise HTTPException(503, 'FACE_DETECTION_FAILED') from None
@@ -167,13 +183,16 @@ def tag(item: Input, x_service_token: str | None = Header(default=None)):
         from PIL import Image
         from tagger import Tagger, MODEL_ID as TAG_MODEL, REVISION as TAG_REVISION
         with lock:
-            if tagger is None:
-                tagger = Tagger(INFERENCE_THREADS)
-            with Image.open(io.BytesIO(base64.b64decode(item.data, validate=True))) as image:
-                if image.width * image.height > 16_777_216:
-                    raise ValueError('image dimensions exceeded')
-                tags = tagger.predict(image)
-            return {**tags, 'model_id': TAG_MODEL, 'model_revision': TAG_REVISION}
+            try:
+                if tagger is None:
+                    tagger = Tagger(INFERENCE_THREADS)
+                with Image.open(io.BytesIO(base64.b64decode(item.data, validate=True))) as image:
+                    if image.width * image.height > MAX_IMAGE_PIXELS:
+                        raise ValueError('image dimensions exceeded')
+                    tags = tagger.predict(image)
+                return {**tags, 'model_id': TAG_MODEL, 'model_revision': TAG_REVISION}
+            finally:
+                release_memory()
     except Exception as error:
         logger.warning('tagging_failed exception_type=%s', type(error).__name__)
         raise HTTPException(503, 'TAGGING_FAILED') from None
