@@ -10,7 +10,7 @@ import logging
 import os
 import secrets
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +25,10 @@ app = FastAPI(telemetry={'tracing': False, 'metrics': False, 'logs': False,
 from telemetry import instrument
 instrument(app)
 logger = logging.getLogger('ocms.embedding-runtime')
-lock = threading.Lock()
+embedding_lock = threading.Lock()
+whisper_lock = threading.Lock()
+face_lock = threading.Lock()
+tag_lock = threading.Lock()
 model = None
 whisper = None
 INFERENCE_DTYPE = os.environ.get('INFERENCE_DTYPE', 'float32')
@@ -70,6 +73,16 @@ def maxBodyBytes():
     except ValueError:
         value = 0
     return value if value > 0 else 64 << 20
+
+
+@contextmanager
+def inference_slot(lock, busy_code):
+    if not lock.acquire(blocking=False):
+        raise HTTPException(503, busy_code)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class PayloadTooLarge(Exception):
@@ -160,7 +173,7 @@ def encode(item: Input, x_service_token: str | None = Header(default=None)):
     authorize(x_service_token)
     global model
     try:
-        with lock, ExitStack() as resources:
+        with inference_slot(embedding_lock, 'EMBEDDING_BUSY'), ExitStack() as resources:
             import soundfile
             images = []
             if item.kind == 'text':
@@ -199,7 +212,7 @@ def transcribe(item: Input, x_service_token: str | None = Header(default=None)):
     authorize(x_service_token)
     global whisper
     try:
-        with lock:
+        with inference_slot(whisper_lock, 'TRANSCRIPTION_BUSY'):
             if whisper is None:
                 whisper = WhisperModel(INFERENCE_THREADS)
             import soundfile
@@ -210,6 +223,8 @@ def transcribe(item: Input, x_service_token: str | None = Header(default=None)):
                 return {'passages': whisper.transcribe(samples)}
             finally:
                 release_memory()
+    except HTTPException:
+        raise
     except Exception as error:
         logger.warning('transcription_failed exception_type=%s', type(error).__name__)
         raise HTTPException(503, 'TRANSCRIPTION_FAILED') from None
@@ -227,7 +242,7 @@ def faces(item: Input, x_service_token: str | None = Header(default=None)):
     try:
         from PIL import Image
         from face import FaceDetector, MODEL_ID as FACE_MODEL, REVISION as FACE_REVISION
-        with lock:
+        with inference_slot(face_lock, 'FACE_DETECTION_BUSY'):
             try:
                 if face_detector is None:
                     face_detector = FaceDetector(INFERENCE_THREADS)
@@ -238,6 +253,8 @@ def faces(item: Input, x_service_token: str | None = Header(default=None)):
                 return {'faces': batches, 'model_id': FACE_MODEL, 'model_revision': FACE_REVISION}
             finally:
                 release_memory()
+    except HTTPException:
+        raise
     except Exception as error:
         logger.warning('face_detection_failed exception_type=%s', type(error).__name__)
         raise HTTPException(503, 'FACE_DETECTION_FAILED') from None
@@ -255,7 +272,7 @@ def tag(item: Input, x_service_token: str | None = Header(default=None)):
     try:
         from PIL import Image
         from tagger import Tagger, MODEL_ID as TAG_MODEL, REVISION as TAG_REVISION
-        with lock:
+        with inference_slot(tag_lock, 'TAGGING_BUSY'):
             try:
                 if tagger is None:
                     tagger = Tagger(INFERENCE_THREADS)
@@ -266,6 +283,8 @@ def tag(item: Input, x_service_token: str | None = Header(default=None)):
                 return {**tags, 'model_id': TAG_MODEL, 'model_revision': TAG_REVISION}
             finally:
                 release_memory()
+    except HTTPException:
+        raise
     except Exception as error:
         logger.warning('tagging_failed exception_type=%s', type(error).__name__)
         raise HTTPException(503, 'TAGGING_FAILED') from None

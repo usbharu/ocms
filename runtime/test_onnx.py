@@ -147,6 +147,27 @@ class RuntimeAPITest(unittest.TestCase):
                 self.assertEqual(client.post('/encode', content=b'{}',
                                              headers={'X-Service-Token': 'a' * 32}).status_code, 200)
 
+    def test_busy_inference_returns_503_without_waiting(self):
+        from fastapi import HTTPException
+        import server
+        cases = [
+            ('embedding_lock', server.encode, server.Input(kind='text', text='x'), 'EMBEDDING_BUSY'),
+            ('whisper_lock', server.transcribe, server.Input(kind='audio'), 'TRANSCRIPTION_BUSY'),
+            ('face_lock', server.faces, server.Input(kind='image'), 'FACE_DETECTION_BUSY'),
+            ('tag_lock', server.tag, server.Input(kind='image'), 'TAGGING_BUSY'),
+        ]
+        with patch.dict(os.environ, {'INTERNAL_TOKEN': 'a' * 32}):
+            for lock_name, route, item, code in cases:
+                lock = getattr(server, lock_name)
+                lock.acquire()
+                try:
+                    with self.assertRaises(HTTPException) as caught:
+                        route(item, x_service_token='a' * 32)
+                    self.assertEqual(caught.exception.status_code, 503)
+                    self.assertEqual(caught.exception.detail, code)
+                finally:
+                    lock.release()
+
     def test_authorization_rejects_every_inference_route_before_loading_models(self):
         import os
         from unittest.mock import patch
