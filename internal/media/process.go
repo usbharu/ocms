@@ -338,7 +338,7 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 	if err != nil {
 		return err
 	}
-	return platform.Call(ctx, "POST", s.Search+"/internal/index", "", index, nil)
+	return s.storeIndex(ctx, index)
 }
 func (s *Service) imageOCR(ctx context.Context, path string) (string, error) {
 	if !s.ImageOCREnabled {

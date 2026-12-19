@@ -549,12 +549,14 @@ func (s *Service) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	_, err = tx.Exec(r.Context(), `DELETE FROM search.passages WHERE blob_id=$1`, in.BlobID)
-	if err == nil {
-		_, err = tx.Exec(r.Context(), `DELETE FROM search.perceptual_hashes WHERE blob_id=$1`, in.BlobID)
-	}
-	if err == nil {
-		_, err = tx.Exec(r.Context(), `DELETE FROM search.audio_fingerprints WHERE blob_id=$1`, in.BlobID)
+	if r.URL.Query().Get("append") != "1" {
+		_, err = tx.Exec(r.Context(), `DELETE FROM search.passages WHERE blob_id=$1`, in.BlobID)
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `DELETE FROM search.perceptual_hashes WHERE blob_id=$1`, in.BlobID)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `DELETE FROM search.audio_fingerprints WHERE blob_id=$1`, in.BlobID)
+		}
 	}
 	for _, p := range in.Passages {
 		if err != nil {
@@ -591,7 +593,9 @@ func (s *Service) embeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	_, err = tx.Exec(r.Context(), `DELETE FROM search.embeddings WHERE blob_id=$1`, in.BlobID)
+	if r.URL.Query().Get("append") != "1" {
+		_, err = tx.Exec(r.Context(), `DELETE FROM search.embeddings WHERE blob_id=$1`, in.BlobID)
+	}
 	for _, e := range in.Embeddings {
 		if err != nil {
 			break

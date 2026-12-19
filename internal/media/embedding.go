@@ -189,5 +189,5 @@ func (s *Service) embed(ctx context.Context, j contracts.Job) error {
 		}
 		slog.InfoContext(ctx, "media.embedding_text_completed", "job_id", j.ID, "passage", i+1, "passages", len(passages.Passages))
 	}
-	return platform.Call(ctx, "POST", s.Search+"/internal/embeddings", "", index, nil)
+	return s.storeEmbeddings(ctx, index)
 }
