@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -90,19 +91,26 @@ func run() error {
 				return s.Reconcile(ctx)
 			}
 		}
+		reconcileCtx, cancelReconcile := context.WithCancel(ctx)
+		reconcileDone := make(chan struct{})
 		go func() {
+			defer close(reconcileDone)
 			timer := time.NewTicker(time.Minute)
 			defer timer.Stop()
 			for {
 				select {
-				case <-ctx.Done():
+				case <-reconcileCtx.Done():
 					return
 				case <-timer.C:
-					if e := s.Reconcile(ctx); e != nil {
+					if e := s.Reconcile(reconcileCtx); e != nil {
 						slog.Warn("transfer.reconcile_retry")
 					}
 				}
 			}
+		}()
+		defer func() {
+			cancelReconcile()
+			<-reconcileDone
 		}()
 		handler = s.Handler()
 	case "worker":
@@ -152,15 +160,30 @@ func run() error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
 	mux.Handle("/", platform.HTTPHandler(name, handler))
 	server := &http.Server{Addr: ":8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, ReadTimeout: 10 * time.Minute, WriteTimeout: 10 * time.Minute, MaxHeaderBytes: 32 << 10}
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	return serve(ctx, server, listener)
+}
+
+// serve drains in-flight HTTP requests before returning so deferred cleanup
+// such as closing database pools does not cut active handlers short.
+func serve(ctx context.Context, server *http.Server, listener net.Listener) error {
+	shutdownCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	shutdownDone := make(chan struct{})
 	go func() {
-		<-ctx.Done()
+		defer close(shutdownDone)
+		<-shutdownCtx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = server.Shutdown(c)
 	}()
 	slog.Info("service.started")
-	err = server.ListenAndServe()
-	if err == http.ErrServerClosed {
+	err := server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		<-shutdownDone
 		return nil
 	}
 	return err
