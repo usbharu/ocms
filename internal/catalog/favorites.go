@@ -49,7 +49,7 @@ func (s *Service) favorite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if err = seriesLock(r.Context(), tx); err != nil {
+	if err = lockAssetKeys(r.Context(), tx, r.PathValue("id")); err != nil {
 		platform.RespondError(w, err)
 		return
 	}

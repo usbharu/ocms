@@ -2,8 +2,8 @@ package catalog
 
 import (
 	"context"
-	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -35,11 +35,43 @@ func (s *Service) seriesRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /internal/series-candidates", s.seriesCandidates)
 }
 
-// Membership, dissolution, deletion and sharing serialize before reading their
-// snapshots. Asset row locks also synchronize with upload and metadata updates.
-func seriesLock(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(78540311)`)
-	return err
+// Membership, dissolution, deletion and sharing serialize per affected Asset
+// instead of a single global lock shared by every user.
+func lockAssetKeys(ctx context.Context, tx pgx.Tx, ids ...string) error {
+	unique := map[string]bool{}
+	for _, id := range ids {
+		if id != "" {
+			unique[id] = true
+		}
+	}
+	ordered := make([]string, 0, len(unique))
+	for id := range unique {
+		ordered = append(ordered, id)
+	}
+	sort.Strings(ordered)
+	for _, id := range ordered {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,78540311))`, "catalog:"+id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parentSeriesIDs(ctx context.Context, tx pgx.Tx, id string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT series_id::text FROM catalog.series_members WHERE asset_id=$1 ORDER BY series_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var parent string
+		if err = rows.Scan(&parent); err != nil {
+			return nil, err
+		}
+		ids = append(ids, parent)
+	}
+	return ids, rows.Err()
 }
 
 func validSeries(in seriesInput) bool {
@@ -136,11 +168,13 @@ func (s *Service) saveSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if err = seriesLock(r.Context(), tx); err != nil {
-		platform.RespondError(w, err)
-		return
-	}
 	id := r.PathValue("id")
+	if id != "" {
+		if err = lockAssetKeys(r.Context(), tx, id); err != nil {
+			platform.RespondError(w, err)
+			return
+		}
+	}
 	var acl string
 	if id != "" {
 		var kind string
@@ -154,13 +188,27 @@ func (s *Service) saveSeries(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Worker metadata updates lock shared-Blob Assets in ID order too.
-	rows, err := tx.Query(r.Context(), `SELECT id FROM catalog.assets WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, in.MemberIDs)
+	// One statement locks and loads every member in ID order, avoiding up to
+	// 1,500 sequential round trips inside the series transaction.
+	type memberInfo struct {
+		owner, mime, kind, parent, acl string
+		hasOriginal                    bool
+	}
+	rows, err := tx.Query(r.Context(), `SELECT a.id,a.owner_id,a.mime_type,coalesce(s.kind,''),coalesce((SELECT series_id::text FROM catalog.series_members WHERE asset_id=a.id AND composite),''),coalesce((SELECT string_agg(principal_id::text||':'||permission,',' ORDER BY principal_id) FROM catalog.grants WHERE asset_id=a.id),''),EXISTS(SELECT 1 FROM catalog.asset_originals WHERE asset_id=a.id) FROM catalog.assets a LEFT JOIN catalog.series s ON s.asset_id=a.id WHERE a.id=ANY($1::uuid[]) AND a.deleted_at IS NULL ORDER BY a.id FOR UPDATE OF a`, in.MemberIDs)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
 	}
+	members := map[string]memberInfo{}
 	for rows.Next() {
+		var member string
+		var info memberInfo
+		if err = rows.Scan(&member, &info.owner, &info.mime, &info.kind, &info.parent, &info.acl, &info.hasOriginal); err != nil {
+			rows.Close()
+			platform.RespondError(w, err)
+			return
+		}
+		members[member] = info
 	}
 	err = rows.Err()
 	rows.Close()
@@ -169,24 +217,18 @@ func (s *Service) saveSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, member := range in.MemberIDs {
-		var owner, mime, kind, parent, memberACL string
-		var hasOriginal bool
-		err = tx.QueryRow(r.Context(), `SELECT a.owner_id,a.mime_type,coalesce(s.kind,''),coalesce((SELECT series_id::text FROM catalog.series_members WHERE asset_id=a.id AND composite),''),coalesce((SELECT string_agg(principal_id::text||':'||permission,',' ORDER BY principal_id) FROM catalog.grants WHERE asset_id=a.id),''),EXISTS(SELECT 1 FROM catalog.asset_originals WHERE asset_id=a.id) FROM catalog.assets a LEFT JOIN catalog.series s ON s.asset_id=a.id WHERE a.id=$1 AND a.deleted_at IS NULL FOR UPDATE OF a`, member).Scan(&owner, &mime, &kind, &parent, &memberACL, &hasOriginal)
-		if errors.Is(err, pgx.ErrNoRows) {
+		info, ok := members[member]
+		if !ok {
 			platform.Error(w, 400, "INVALID_SERIES_MEMBER")
 			return
 		}
-		if err != nil {
-			platform.RespondError(w, err)
-			return
-		}
-		if (kind == "" && !hasOriginal) || owner != user(r) || member == id || kind == "collection" || (in.Kind == "composite" && (!strings.HasPrefix(mime, "image/") || kind != "" || (parent != "" && parent != id))) || (in.Kind == "collection" && parent != "") {
+		if (info.kind == "" && !info.hasOriginal) || info.owner != user(r) || member == id || info.kind == "collection" || (in.Kind == "composite" && (!strings.HasPrefix(info.mime, "image/") || info.kind != "" || (info.parent != "" && info.parent != id))) || (in.Kind == "collection" && info.parent != "") {
 			platform.Error(w, 400, "INVALID_SERIES_MEMBER")
 			return
 		}
 		if i == 0 {
-			acl = memberACL
-		} else if acl != memberACL {
+			acl = info.acl
+		} else if acl != info.acl {
 			platform.Error(w, 409, "SERIES_ACL_MISMATCH")
 			return
 		}

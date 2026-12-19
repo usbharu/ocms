@@ -653,7 +653,12 @@ func (s *Service) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if err = seriesLock(r.Context(), tx); err != nil {
+	parents, err := parentSeriesIDs(r.Context(), tx, r.PathValue("id"))
+	if err != nil {
+		platform.RespondError(w, err)
+		return
+	}
+	if err = lockAssetKeys(r.Context(), tx, append(parents, r.PathValue("id"))...); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -732,7 +737,7 @@ func (s *Service) grant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if err = seriesLock(r.Context(), tx); err != nil {
+	if err = lockAssetKeys(r.Context(), tx, r.PathValue("id")); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -761,7 +766,14 @@ func (s *Service) grant(w http.ResponseWriter, r *http.Request) {
 	// A work in multiple collections must not acquire a different ACL from its other parents.
 	if err == nil {
 		var conflict bool
-		err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM catalog.series_members m JOIN catalog.assets a ON a.id=m.series_id JOIN catalog.assets b ON b.id=m.asset_id WHERE (SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=a.id)<>(SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=b.id))`).Scan(&conflict)
+		err = tx.QueryRow(r.Context(), `WITH affected AS (
+ SELECT $1::uuid AS id
+ UNION SELECT asset_id FROM catalog.series_members WHERE series_id=$1
+ UNION SELECT asset_id FROM catalog.series_leaves WHERE series_id=$1
+) SELECT EXISTS(SELECT 1 FROM catalog.series_members m
+ WHERE (m.series_id IN (SELECT id FROM affected) OR m.asset_id IN (SELECT id FROM affected))
+   AND (SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=m.series_id)
+       <>(SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=m.asset_id))`, r.PathValue("id")).Scan(&conflict)
 		if err == nil && conflict {
 			platform.Error(w, 409, "SERIES_ACL_MISMATCH")
 			return
