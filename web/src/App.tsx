@@ -29,6 +29,7 @@ import { UploadProgress } from './components/library/UploadProgress';
 import { CharacterIcon } from './components/tags/CharacterIcon';
 import { Button } from './components/ui/button';
 import { NativeSelect } from './components/ui/native-select';
+import { apiRequest, clearApiCache, isAbortError } from './lib/api';
 import {
   type Asset,
   type AssetChanges,
@@ -190,30 +191,8 @@ export function App() {
     }
   }, [view]);
 
-  async function request(path: string, init: RequestInit = {}) {
-    const res = await fetch(path, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': me?.csrf_token ?? '',
-        ...init.headers,
-      },
-    });
-    if (!res.ok) {
-      const code = (await res.json().catch(() => ({}))).error;
-      throw Object.assign(
-        new Error(
-          code === 'RECOMMENDATION_SESSION_EXPIRED' ||
-            code === 'RECOMMENDATION_SESSION_STALE'
-            ? 'おすすめの情報が更新されました。更新ボタンで取得し直してください。'
-            : path.startsWith('/api/v1/recommendations')
-              ? 'おすすめを取得できませんでした。時間をおいて再試行してください。'
-              : (code ?? `HTTP ${res.status}`),
-        ),
-        { status: res.status },
-      );
-    }
-    return res.status === 204 ? null : res.json();
+  function request<T = unknown>(path: string, init: RequestInit = {}) {
+    return apiRequest<T>(path, init, me?.csrf_token ?? '');
   }
 
   async function refresh(
@@ -221,7 +200,10 @@ export function App() {
     nextPage = page,
     nextKind: Kind = kind,
     preserveSession = false,
+    signal?: AbortSignal,
   ): Promise<Asset[] | undefined> {
+    const withSignal = (init: RequestInit = {}): RequestInit =>
+      signal ? { ...init, signal } : init;
     collectionRef.current = { context: next, page: nextPage, kind: nextKind };
     const version = ++requestVersion.current;
     setError('');
@@ -246,7 +228,7 @@ export function App() {
             : {}),
           ...(reuse ? { session_id: reuse, page: String(nextPage) } : {}),
         });
-        res = await request(`/api/v1/recommendations?${params}`);
+        res = await request(`/api/v1/recommendations?${params}`, withSignal());
         next = {
           ...next,
           sessionId: res.session_id,
@@ -261,31 +243,37 @@ export function App() {
           params.set('has_character', next.hasCharacter.join(','));
         res = await request(
           `/api/v1/assets/${next.source.asset_id}/${next.mode === 'recommendation' ? 'recommendations' : next.mode === 'perceptual' ? 'similar' : 'duplicates'}${params.size ? `?${params}` : ''}`,
+          withSignal(),
         );
       } else if (next.query && !next.tag && !next.character) {
-        res = await request('/api/v1/search', {
-          method: 'POST',
-          body: JSON.stringify({
-            ...(next.groupIds?.length
-              ? {
-                  group_id:
-                    next.groupIds.length === 1
-                      ? next.groupIds[0]
-                      : next.groupIds,
-                }
-              : {}),
-            query: next.query,
-            mode: next.mode,
-            limit: 200,
-            media_types:
-              nextKind === 'all'
-                ? undefined
-                : [nextKind === 'document' ? 'pdf' : nextKind],
-            ratings: next.ratings,
-            ...(next.hasCharacter ? { has_character: next.hasCharacter } : {}),
-            ...(next.favorites ? { favorites: true } : {}),
+        res = await request(
+          '/api/v1/search',
+          withSignal({
+            method: 'POST',
+            body: JSON.stringify({
+              ...(next.groupIds?.length
+                ? {
+                    group_id:
+                      next.groupIds.length === 1
+                        ? next.groupIds[0]
+                        : next.groupIds,
+                  }
+                : {}),
+              query: next.query,
+              mode: next.mode,
+              limit: 200,
+              media_types:
+                nextKind === 'all'
+                  ? undefined
+                  : [nextKind === 'document' ? 'pdf' : nextKind],
+              ratings: next.ratings,
+              ...(next.hasCharacter
+                ? { has_character: next.hasCharacter }
+                : {}),
+              ...(next.favorites ? { favorites: true } : {}),
+            }),
           }),
-        });
+        );
       } else {
         const params = new URLSearchParams();
         for (const id of next.groupIds ?? []) params.append('group_id', id);
@@ -299,7 +287,7 @@ export function App() {
         params.set('limit', String(pageSize));
         params.set('offset', String((nextPage - 1) * pageSize));
         if (nextKind !== 'all') params.set('kind', nextKind);
-        res = await request(`/api/v1/assets?${params}`);
+        res = await request(`/api/v1/assets?${params}`, withSignal());
         if (
           version === requestVersion.current &&
           res.total !== undefined &&
@@ -307,7 +295,13 @@ export function App() {
           res.total <= (nextPage - 1) * pageSize
         ) {
           const correctedPage = Math.max(1, Math.ceil(res.total / pageSize));
-          const result = await refresh(next, correctedPage, nextKind);
+          const result = await refresh(
+            next,
+            correctedPage,
+            nextKind,
+            false,
+            signal,
+          );
           if (version + 1 === requestVersion.current) {
             navigate(
               route.assetId
@@ -374,6 +368,7 @@ export function App() {
         return res.assets;
       }
     } catch (error) {
+      if (isAbortError(error)) return;
       if (version === requestVersion.current) {
         setRecommendationFailed(
           next.mode === 'recommendation' || Boolean(next.personalized),
@@ -508,6 +503,7 @@ export function App() {
     if (principalChanged) {
       snapshots.current.clear();
       loadedCollection.current = '';
+      clearApiCache();
       lastPrincipal.current = principal;
     }
     if (location.pathname === '/') {
@@ -570,6 +566,7 @@ export function App() {
           : route.context.mode),
     );
     setSelectedGroupIds(cached?.groupIds ?? route.context.groupIds ?? []);
+    const loadController = new AbortController();
     const load = async () => {
       let next = {
         ...route.context,
@@ -600,8 +597,9 @@ export function App() {
           const source =
             liveSnapshot.current.context.source?.asset_id === route.sourceId
               ? liveSnapshot.current.context.source
-              : await request(
+              : await request<Asset>(
                   `/api/v1/assets/${encodeURIComponent(route.sourceId)}`,
+                  { signal: loadController.signal },
                 );
           if (!active) return;
           next = { ...next, source };
@@ -662,6 +660,7 @@ export function App() {
           route.page,
           route.kind,
           Boolean(next.sessionId),
+          loadController.signal,
         );
         if (!active) return;
         if (!result) return;
@@ -671,8 +670,9 @@ export function App() {
       setSearching(false);
       if (route.assetId) {
         try {
-          const asset = await request(
+          const asset = await request<Asset>(
             `/api/v1/assets/${encodeURIComponent(route.assetId)}`,
+            { signal: loadController.signal },
           );
           if (!active) return;
           if (asset.composite_id) {
@@ -709,6 +709,7 @@ export function App() {
     };
     void load()
       .catch((error: Error) => {
+        if (isAbortError(error)) return;
         if (isActive()) {
           setSelected(null);
           setViewerOpen(false);
@@ -723,6 +724,7 @@ export function App() {
     // The request version invalidates old collection responses immediately on navigation.
     return () => {
       active = false;
+      loadController.abort();
       ++requestVersion.current;
     };
   }, [location.key, me]);
@@ -851,8 +853,10 @@ export function App() {
     if (!selected || !me) return;
     let active = true;
     let timer: number | undefined;
+    let needsPolling = false;
     const controller = new AbortController();
-    const get = (path: string) => request(path, { signal: controller.signal });
+    const get = <T,>(path: string) =>
+      request<T>(path, { signal: controller.signal });
     const update = async () => {
       const version = metadataVersion.current;
       let ds: { renditions: Rendition[] };
@@ -860,23 +864,31 @@ export function App() {
       let asset: Asset & { editable?: boolean };
       let preview: Asset | null = null;
       if (selected.series_kind) {
-        asset = await get(`/api/v1/series/${selected.asset_id}`);
+        asset = await get<Asset & { editable?: boolean }>(
+          `/api/v1/series/${selected.asset_id}`,
+        );
         const previewID =
           selected.matched_asset_id &&
           asset.blob_asset_ids?.includes(selected.matched_asset_id)
             ? selected.matched_asset_id
             : asset.cover_asset_id;
         if (previewID) {
-          preview = await get(`/api/v1/assets/${previewID}`);
-          ds = await get(`/api/v1/assets/${previewID}/renditions`);
+          preview = await get<Asset>(`/api/v1/assets/${previewID}`);
+          ds = await get<{ renditions: Rendition[] }>(
+            `/api/v1/assets/${previewID}/renditions`,
+          );
         } else ds = { renditions: [] };
         js = { jobs: [] };
       } else {
         const [renditionResult, jobResult, assetResult] =
           await Promise.allSettled([
-            get(`/api/v1/assets/${selected.asset_id}/renditions`),
-            get(`/api/v1/assets/${selected.asset_id}/jobs`),
-            get(`/api/v1/assets/${selected.asset_id}`),
+            get<{ renditions: Rendition[] }>(
+              `/api/v1/assets/${selected.asset_id}/renditions`,
+            ),
+            get<{ jobs: Job[] }>(`/api/v1/assets/${selected.asset_id}/jobs`),
+            get<Asset & { editable?: boolean }>(
+              `/api/v1/assets/${selected.asset_id}`,
+            ),
           ]);
         if (renditionResult.status === 'rejected') throw renditionResult.reason;
         if (jobResult.status === 'rejected') throw jobResult.reason;
@@ -885,6 +897,14 @@ export function App() {
         js = jobResult.value;
         asset = assetResult.value;
       }
+      needsPolling = selected.series_kind
+        ? false
+        : ['pending', 'uploading', 'stored', 'processing'].includes(
+            asset.status,
+          ) ||
+          (js.jobs ?? []).some((job) =>
+            ['queued', 'running', 'retry'].includes(job.status),
+          );
       if (active && version === metadataVersion.current) {
         setRenditions((current) => retainUnchanged(current, ds.renditions));
         setJobs((current) => retainUnchanged(current, js.jobs));
@@ -927,34 +947,56 @@ export function App() {
     const handleFailure = (
       error: Error & { status?: number },
       initial = false,
-    ) => {
-      if (!active) return;
+    ): boolean => {
+      if (!active) return false;
+      if (error.status === 401) {
+        setMe(null);
+        setError(error.message);
+        return false;
+      }
       if (error.status === 404 || error.status === 403) {
         snapshots.current.clear();
         setSelected(null);
         setViewerOpen(false);
         setAssetMissing(true);
-      } else if (
-        initial &&
-        !['pending', 'uploading'].includes(selected.status)
-      ) {
+        return false;
+      }
+      if (initial && !['pending', 'uploading'].includes(selected.status)) {
         setError(error.message);
       }
+      return true;
+    };
+    const schedule = () => {
+      if (!active || !needsPolling || document.hidden) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void poll(), 5000);
     };
     const poll = async (initial = false) => {
       try {
         await update();
       } catch (error) {
-        handleFailure(error as Error & { status?: number }, initial);
+        if (!handleFailure(error as Error & { status?: number }, initial)) {
+          needsPolling = false;
+        }
       } finally {
-        if (active) timer = window.setTimeout(() => void poll(), 5000);
+        schedule();
       }
     };
+    const onVisibility = () => {
+      if (document.hidden) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      } else if (active && needsPolling && timer === undefined) {
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     void poll(true);
     return () => {
       active = false;
       controller.abort();
       window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [selected?.asset_id, me]);
 
@@ -998,7 +1040,7 @@ export function App() {
         .reverse()
         .find((task) => task.state === 'completed')?.session?.asset_id;
       if (lastAsset) {
-        const asset = await request(`/api/v1/assets/${lastAsset}`);
+        const asset = await request<Asset>(`/api/v1/assets/${lastAsset}`);
         const destination =
           tasks.find((task) => task.session?.asset_id === lastAsset)?.groupId ??
           'default';
@@ -1198,6 +1240,7 @@ export function App() {
   function logout() {
     run(async () => {
       await request('/auth/logout', { method: 'POST' });
+      clearApiCache();
       ++requestVersion.current;
       setMe(null);
       setSection('library');
@@ -1346,7 +1389,7 @@ export function App() {
     ++metadataVersion.current;
     const assetId = selected.asset_id;
     const version = requestVersion.current;
-    const updated: Asset = await request(`/api/v1/assets/${assetId}`, {
+    const updated = await request<Asset>(`/api/v1/assets/${assetId}`, {
       method: 'PATCH',
       body: JSON.stringify(changes),
     });
