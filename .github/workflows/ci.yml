@@ -162,7 +162,7 @@ jobs:
   ci-status:
     name: CI Status
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [go, web, runtime, migrations, images]
+    needs: [go, catalog, web, runtime, migrations, images]
     runs-on: ubuntu-26.04
     steps:
       - name: Check all jobs succeeded
