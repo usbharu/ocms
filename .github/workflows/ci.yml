@@ -25,6 +25,8 @@ jobs:
           cache-dependency-path: go.sum
       - run: go test -race ./...
       - run: go vet ./...
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   catalog:
     name: Catalog and search database regressions
@@ -67,6 +69,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run check
       - run: npm run build
       - run: npm run build-storybook
@@ -94,7 +97,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m venv .venv
-      - run: .venv/bin/pip install -r runtime/requirements.txt onnxruntime==1.23.2
+      - run: .venv/bin/pip install -r runtime/requirements.txt -r runtime/requirements-ort-cpu.txt
+      - name: Dependency audit
+        run: |
+          .venv/bin/pip install pip-audit
+          .venv/bin/pip-audit -r runtime/requirements.txt -r runtime/requirements-ort-cpu.txt -r runtime/requirements-recommendation.txt
       - run: .venv/bin/python -m unittest discover -s runtime -p 'test_*.py'
 
   migrations:
@@ -168,9 +175,15 @@ jobs:
           target: ${{ matrix.target }}
           platforms: linux/amd64
           push: false
+          load: true
+          tags: ${{ matrix.image }}:scan
           build-args: ${{ matrix.build_args }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Scan image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 \
+            image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --no-progress "${{ matrix.image }}:scan"
 
   ci-status:
     name: CI Status

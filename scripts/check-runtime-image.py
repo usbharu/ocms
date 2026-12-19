@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import importlib.metadata
+from pathlib import Path
 import sys
 
 import numpy as np
@@ -12,7 +13,10 @@ assert variant in ('cpu', 'cuda'), 'expected cpu or cuda'
 packages = {d.metadata['Name'].lower().replace('_', '-'): d.version
             for d in importlib.metadata.distributions()}
 expected = 'onnxruntime' if variant == 'cpu' else 'onnxruntime-gpu'
-assert packages.get(expected) == '1.23.2', 'unexpected ONNX Runtime version'
+requirements = Path(__file__).with_name(f'requirements-ort-{variant}.txt').read_text()
+pinned = next(line.split('==', 1)[1].strip() for line in requirements.splitlines()
+              if line.startswith(expected + '==') or line.startswith(expected + '['))
+assert packages.get(expected) == pinned, 'unexpected ONNX Runtime version'
 assert ('onnxruntime-gpu' if variant == 'cpu' else 'onnxruntime') not in packages
 for name in ('torch', 'torchvision', 'torchcodec', 'sentence-transformers',
              'faster-whisper', 'ctranslate2', 'triton', 'av'):

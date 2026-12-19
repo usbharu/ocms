@@ -37,13 +37,13 @@ S3互換ストレージにはSeaweedFS 4.51の `mini` を使います（[公式�
 
 GitHub Actionsの `CI` は、ブランチへのpushとPull Requestで次を実行します。
 
-- Go：`go test -race ./...`、`go vet ./...`（Goのバージョンは `go.mod` に従う）。
+- Go：`go test -race ./...`、`go vet ./...`、`govulncheck`（Goのバージョンは `go.mod` に従う）。
 - DB移行：実PostgreSQLの使い捨てコンテナで `scripts/migration-integration.py` を実行し、適用・排他・復旧・Composeの起動抑止を確認します。
-- SPA：Node.js 24で `npm ci`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
-- Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`。モデルのダウンロードは不要です。
-- Docker：アプリ・Worker・Recommender・CPU版Runtime・CUDA版Runtime・PostgreSQLの6イメージを `linux/amd64` 向けにビルドします。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
+- SPA：Node.js 24で `npm ci`、`npm audit --audit-level=high`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
+- Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`、`pip-audit`。モデルのダウンロードは不要です。
+- Docker：アプリ・Worker・Recommender・CPU版Runtime・CUDA版Runtime・PostgreSQLの6イメージを `linux/amd64` 向けにビルドし、Trivyで脆弱性を検査します。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
 
-GitHub Releaseを公開すると（`release: published`）、`Release images` がReleaseのタグのコードでGo・SPA・Runtimeの検証を再実行し、すべて成功した後に6イメージをビルドしてGHCRへpushします。Runtimeは公開前にもイメージ内で検査し、失敗した版はpushしません。ドラフト保存やGitタグのpushだけでは公開しません。プレリリースも対象です。[GitHub公式の公開手順](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)に沿って、認証には自動発行される `GITHUB_TOKEN` を使い、公開ジョブだけに `packages: write` を付与しています。追加のPATやSecret登録は不要です。
+GitHub Releaseを公開すると（`release: published`）、`Release images` がReleaseのタグのコードでGo・SPA・Runtimeの検証を再実行し、すべて成功した後に6イメージをSBOM・provenance付きでビルドしてGHCRへpushし、cosignでdigestへ署名します。Runtimeは公開前にもイメージ内で検査し、失敗した版はpushしません。ドラフト保存やGitタグのpushだけでは公開しません。プレリリースも対象です。[GitHub公式の公開手順](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)に沿って、認証には自動発行される `GITHUB_TOKEN` を使い、公開ジョブだけに `packages: write` を付与しています。追加のPATやSecret登録は不要です。
 
 | Dockerfile | 公開先（このリポジトリの場合） | 内容 |
 |---|---|---|
@@ -100,7 +100,7 @@ docker run --rm --entrypoint python ocms-runtime:cpu /app/check-runtime-image.py
 
 ```sh
 python3 -m venv .cache/venv-runtime
-.cache/venv-runtime/bin/pip install -r runtime/requirements.txt onnxruntime==1.23.2
+.cache/venv-runtime/bin/pip install -r runtime/requirements.txt -r runtime/requirements-ort-cpu.txt
 .cache/venv-runtime/bin/python -m unittest discover -s runtime -p 'test_*.py'
 ```
 
