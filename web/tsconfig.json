@@ -22,6 +22,7 @@
     "playwright.routing.config.ts",
     ".storybook/*.ts",
     ".storybook/*.tsx",
+    "vitest.config.ts",
     "vitest.storybook.config.ts"
   ]
 }

@@ -39,7 +39,7 @@ GitHub Actionsの `CI` は、ブランチへのpushとPull Requestで次を実�
 
 - Go：`go test -race ./...`、`go vet ./...`、`govulncheck`（Goのバージョンは `go.mod` に従う）。
 - DB移行：実PostgreSQLの使い捨てコンテナで `scripts/migration-integration.py` を実行し、適用・排他・復旧・Composeの起動抑止を確認します。
-- SPA：Node.js 26で `npm ci`、`npm audit --audit-level=high`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
+- SPA：Node.js 26で `npm ci`、`npm audit --audit-level=high`、`npm run check`、`npm run test:unit`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
 - Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`、`pip-audit`。モデルのダウンロードは不要です。
 - Docker：アプリ・Worker・Recommender・CPU版Runtime・CUDA版Runtime・PostgreSQLの6イメージを `linux/amd64` 向けにビルドし、Trivyで脆弱性を検査します。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
 
