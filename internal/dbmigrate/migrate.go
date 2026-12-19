@@ -106,12 +106,24 @@ func Run(ctx context.Context, args []string) error {
 	// Keep the session setting on the connection leased by the migrate driver.
 	db.SetMaxOpenConns(1)
 	if command == "up" {
-		password := os.Getenv("APP_DB_PASSWORD")
-		if password == "" {
+		if os.Getenv("APP_DB_PASSWORD") == "" {
 			return errors.New("MIGRATION_APP_PASSWORD_REQUIRED")
 		}
-		if _, err = db.ExecContext(ctx, `SELECT set_config('ocms.app_db_password',$1,false)`, password); err != nil {
-			return errors.New("MIGRATION_DATABASE_UNAVAILABLE")
+		settings := []struct{ env, name string }{
+			{"APP_DB_PASSWORD", "ocms.app_db_password"},
+			{"CATALOG_DB_PASSWORD", "ocms.catalog_db_password"},
+			{"TRANSFER_DB_PASSWORD", "ocms.transfer_db_password"},
+			{"MEDIA_DB_PASSWORD", "ocms.media_db_password"},
+			{"SEARCH_DB_PASSWORD", "ocms.search_db_password"},
+		}
+		for _, setting := range settings {
+			value := os.Getenv(setting.env)
+			if value == "" {
+				return errors.New("MIGRATION_DB_PASSWORD_REQUIRED")
+			}
+			if _, err = db.ExecContext(ctx, `SELECT set_config($1,$2,false)`, setting.name, value); err != nil {
+				return errors.New("MIGRATION_DATABASE_UNAVAILABLE")
+			}
 		}
 	}
 	var legacy, tracked, baselineReady bool

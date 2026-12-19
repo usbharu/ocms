@@ -21,6 +21,13 @@ network = name + '-network'
 volume = name + '-data'
 password = secrets.token_hex(24)
 app_password = secrets.token_hex(24) + "'quoted"
+role_passwords = {
+    'CATALOG_DB_PASSWORD': secrets.token_hex(24) + "'catalog",
+    'TRANSFER_DB_PASSWORD': secrets.token_hex(24) + "'transfer",
+    'MEDIA_DB_PASSWORD': secrets.token_hex(24) + "'media",
+    'SEARCH_DB_PASSWORD': secrets.token_hex(24) + "'search",
+}
+secrets_to_redact = [password, app_password, *role_passwords.values()]
 
 
 def docker(*cmd, input=None, expected=0):
@@ -43,7 +50,7 @@ def check(label):
 with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as temp:
     temp = Path(temp)
     envfile = temp / 'test.env'
-    envfile.write_text('POSTGRES_USER=ocms\nPOSTGRES_DB=ocms\nPOSTGRES_PASSWORD=' + password + '\nDATABASE_URL=postgres://ocms:' + password + '@postgres:5432/ocms?sslmode=disable\nAPP_DB_PASSWORD=' + app_password + '\nMIGRATIONS_DIR=/test-migrations\n')
+    envfile.write_text('POSTGRES_USER=ocms\nPOSTGRES_DB=ocms\nPOSTGRES_PASSWORD=' + password + '\nDATABASE_URL=postgres://ocms:' + password + '@postgres:5432/ocms?sslmode=disable\nAPP_DB_PASSWORD=' + app_password + '\n' + ''.join(key + '=' + value + '\n' for key, value in role_passwords.items()) + 'MIGRATIONS_DIR=/test-migrations\n')
     with envfile.open('a') as stream:
         stream.write('S3_ACCESS_KEY=test-only\nS3_SECRET_KEY=test-only\nINTERNAL_TOKEN=' + secrets.token_hex(24) + '\n')
     envfile.chmod(0o600)
@@ -66,8 +73,8 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         result = docker('run', '--rm', '--network', network, '--env-file', str(envfile),
                         '-v', str(migrations) + ':/test-migrations:ro', args.image,
                         'migrate', *command, expected=None)
-        assert password not in result.stdout + result.stderr
-        assert app_password not in result.stdout + result.stderr
+        for secret in secrets_to_redact:
+            assert secret not in result.stdout + result.stderr
         if expected == 0:
             assert result.returncode == 0, 'migration unexpectedly failed: ' + result.stderr[-120:]
         else:
@@ -112,6 +119,8 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
                '-XqAt', '-c', 'SELECT count(*) FROM catalog.assets')
         # Check with pg_authid too, without returning hashes or passwords.
         assert sql("SELECT count(*) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app') AND rolpassword IS NOT NULL") == '4'
+        assert sql("SELECT count(DISTINCT rolpassword) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app')") == '4'
+        assert sql("SELECT count(*) FROM information_schema.role_table_grants WHERE grantee IN ('catalog_app','transfer_app','media_app','search_app') AND privilege_type IN ('TRUNCATE','REFERENCES','TRIGGER')") == '0'
         sql("INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type,status) VALUES(gen_random_uuid(),gen_random_uuid(),'tags.generate','completed')")
         run('up')
         assert sql("SELECT status FROM media.processing_jobs LIMIT 1") == 'completed'
@@ -195,7 +204,8 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         result = run('up', expected=1)
         assert 'MIGRATION_SQL_FAILED' in result.stderr
         logs = docker('logs', name).stdout + docker('logs', name).stderr
-        assert password not in logs and app_password not in logs, 'credentials leaked in test PostgreSQL logs'
+        for secret in secrets_to_redact:
+            assert secret not in logs, 'credentials leaked in test PostgreSQL logs'
         check('driver errors and verbose PostgreSQL logs omit generated credentials')
         sql('DROP ROLE catalog_app;')
         run('force', '-1')
@@ -210,13 +220,17 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         stash016 = temp / '016-stash'
         stash017 = temp / '017-stash'
         stash018 = temp / '018-stash'
+        stash019 = temp / '019-stash'
         stash016.mkdir()
         stash017.mkdir()
         stash018.mkdir()
+        stash019.mkdir()
         shutil.move(str(merge), stash016 / merge.name)
         shutil.move(str(normalize), stash017 / normalize.name)
         icons = migrations / '018_character_icons.up.sql'
+        roles = migrations / '019_role_passwords.up.sql'
         shutil.move(str(icons), stash018 / icons.name)
+        shutil.move(str(roles), stash019 / roles.name)
         run('up')
         p1, p2 = ('11111111-1111-4111-8111-111111111111',
                   '22222222-2222-4222-8222-222222222222')
@@ -322,6 +336,11 @@ INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_rev
         assert sql("SELECT count(*) FROM catalog.character_icons") == '0'
         sql("INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type) VALUES(gen_random_uuid(),gen_random_uuid(),'character.icon')")
         check('018 adds shared character icons and the on-demand face job type')
+
+        shutil.move(str(stash019 / roles.name), roles)
+        run('up')
+        assert sql("SELECT count(DISTINCT rolpassword) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app')") == '4'
+        check('019 separates role passwords and removes non-DML table privileges')
 
         # Use the real Compose dependency graph on a separate empty database.
         # No port mappings or existing development containers are involved.

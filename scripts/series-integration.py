@@ -32,7 +32,11 @@ try:
     else:
         raise RuntimeError('Disposable series database did not become ready')
     # Synthetic credentials are scoped to this disposable database.
-    sql = "SELECT set_config('ocms.app_db_password','series-test-only',false);\n"
+    sql = ("SELECT set_config('ocms.app_db_password','series-test-only',false),"
+           "set_config('ocms.catalog_db_password','series-catalog-only',false),"
+           "set_config('ocms.transfer_db_password','series-transfer-only',false),"
+           "set_config('ocms.media_db_password','series-media-only',false),"
+           "set_config('ocms.search_db_password','series-search-only',false);\n")
     sql += '\n'.join(p.read_text() for p in sorted((root / 'migrations').glob('*.up.sql')))
     docker('exec', '-i', name, 'psql', '-U', 'ocms', '-v', 'ON_ERROR_STOP=1', input=sql)
     port = docker('port', name, '5432/tcp').rsplit(':', 1)[1]

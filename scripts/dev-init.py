@@ -15,9 +15,24 @@ def create(path, content, mode):
         out.write(content)
 
 (root / 'secrets').mkdir(mode=0o700, exist_ok=True)
-create(root / '.env', '\n'.join(f'{k}={secrets.token_hex(32)}' for k in [
-    'POSTGRES_PASSWORD', 'APP_DB_PASSWORD', 'INTERNAL_TOKEN', 'S3_ACCESS_KEY', 'S3_SECRET_KEY'
-]) + '\nAUTH_MODE=development\n', 0o600)
+keys = [
+    'POSTGRES_PASSWORD', 'APP_DB_PASSWORD',
+    'CATALOG_DB_PASSWORD', 'TRANSFER_DB_PASSWORD', 'MEDIA_DB_PASSWORD', 'SEARCH_DB_PASSWORD',
+    'INTERNAL_TOKEN', 'S3_ACCESS_KEY', 'S3_SECRET_KEY',
+]
+env_path = root / '.env'
+if env_path.exists():
+    existing = env_path.read_text()
+    present = {line.split('=', 1)[0] for line in existing.splitlines() if '=' in line and not line.lstrip().startswith('#')}
+    missing = [key for key in keys if key not in present]
+    if missing:
+        with env_path.open('a') as output:
+            if existing and not existing.endswith('\n'):
+                output.write('\n')
+            for key in missing:
+                output.write(f'{key}={secrets.token_hex(32)}\n')
+else:
+    create(env_path, '\n'.join(f'{k}={secrets.token_hex(32)}' for k in keys) + '\nAUTH_MODE=development\n', 0o600)
 # File must be readable by the unprivileged container user; its directory stays 0700.
 create(root / 'secrets/crypto.yaml', 'active_key_id: master-v1\nkeys:\n  master-v1: "' + base64.b64encode(secrets.token_bytes(32)).decode() + '"\n', 0o644)
 print('Local configuration ready (.env and secrets/ are ignored by Git).')

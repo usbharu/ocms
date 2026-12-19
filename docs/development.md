@@ -351,7 +351,7 @@ docker compose up -d --wait
 
 `force` はSQLを実行せず履歴を書き換える復旧操作です。自動実行しません。適用済みのSQLは変更せず、変更は新しい番号のSQLで追加します。golang-migrateはチェックサム履歴を持たないため、適用済みSQLの改変を自動検出しません。DBのバージョンが同梱SQLより新しいイメージでの `up` は拒否します。自動ダウングレード・`down`・`drop` は提供しません。
 
-SQLは `migrations/NNN_name.up.sql` に追加し、ファイル全体を `BEGIN;` / `COMMIT;` で囲みます。psql専用の変数展開・メタコマンドは使いません。初期ロールのパスワードは管理接続のセッション設定を使い、SQLやプロセス引数へ資格情報を埋め込みません。PostgreSQLはPGroonga・pgvectorを組み込んだ同梱イメージを使います。
+SQLは `migrations/NNN_name.up.sql` に追加し、ファイル全体を `BEGIN;` / `COMMIT;` で囲みます。psql専用の変数展開・メタコマンドは使いません。初期ロールとサービス別ロールのパスワードは管理接続のセッション設定を使い、SQLやプロセス引数へ資格情報を埋め込みません。`migrate` には `APP_DB_PASSWORD` に加えて `CATALOG_DB_PASSWORD`・`TRANSFER_DB_PASSWORD`・`MEDIA_DB_PASSWORD`・`SEARCH_DB_PASSWORD` を渡し、各アプリサービスは対応するパスワードで接続します。PostgreSQLはPGroonga・pgvectorを組み込んだ同梱イメージを使います。
 
 検証は既存の開発DBを使わず、一時ネットワーク・ボリュームだけを作成し、終了時に削除します。必要環境はDockerとPython 3.9以降です。
 
@@ -476,6 +476,8 @@ OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?
 マイグレーション017は、既存Assetのタグ・キャラクターと、`catalog.wd14_results`・`catalog.wd14_character_results`の推論結果に残る空白を`_`へ置換します。正規化後に同名となる要素は先に現れたものを残し、空のタグは削除します。完了済みJobの再実行や再推論は行いません。更新後は新しいRuntime・Worker・Catalogを同じコードへそろえてください。
 
 マイグレーション018は、キャラクター代表画像の `catalog.character_icons` と、代表画像の顔クロップを生成する `character.icon` Job種別を追加します。既存画像の一括顔クロップや選定は行わず、キャラクター一覧の初回表示で代表画像を選定し、その画像の初回プレビューで顔クロップを生成します。Runtime・Worker・Catalog・Transferを同じコードへ更新してください。選定・ACLフォールバックの検証は `python3 scripts/characters-integration.py`、マイグレーションの検証は `python3 scripts/migration-integration.py` です。
+
+マイグレーション019は、`catalog_app`・`transfer_app`・`media_app`・`search_app` のパスワードをそれぞれ別のセッション設定から設定し、各スキーマのテーブル権限を `SELECT`・`INSERT`・`UPDATE`・`DELETE` に限定します。更新前に `python3 scripts/dev-init.py` を再実行して既存 `.env` に不足分だけを追記するか、`CATALOG_DB_PASSWORD`・`TRANSFER_DB_PASSWORD`・`MEDIA_DB_PASSWORD`・`SEARCH_DB_PASSWORD` を設定してください。既存の `.env` の値は変更されません。
 
 顔クロップJobの回帰テストは、FFmpegと全マイグレーション済みの使い捨てDBで実行します。RuntimeとTransferの応答を疑似化し、`character.icon` Jobの画像取得、顔検出呼び出し、WebP生成、派生Blob保存を確認します。FFmpegのない環境ではスキップされます。
 

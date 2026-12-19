@@ -31,7 +31,6 @@ services:
       POSTGRES_USER: ocms
       POSTGRES_DB: ocms
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python3 scripts/dev-init.py}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run python3 scripts/dev-init.py}
     volumes:
       - postgres:/var/lib/postgresql/data
     healthcheck:
@@ -48,6 +47,10 @@ services:
     environment:
       DATABASE_URL: postgres://ocms:${POSTGRES_PASSWORD}@postgres:5432/ocms?sslmode=disable
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run python3 scripts/dev-init.py}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Run python3 scripts/dev-init.py}
+      TRANSFER_DB_PASSWORD: ${TRANSFER_DB_PASSWORD:?Run python3 scripts/dev-init.py}
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD:?Run python3 scripts/dev-init.py}
+      SEARCH_DB_PASSWORD: ${SEARCH_DB_PASSWORD:?Run python3 scripts/dev-init.py}
       MIGRATIONS_DIR: /app/migrations
     depends_on:
       postgres: {condition: service_healthy}
@@ -70,7 +73,7 @@ services:
       <<: *common
       SERVICE: catalog
       MEDIA_URL: http://worker:8080
-      DATABASE_URL: postgres://catalog_app:${APP_DB_PASSWORD}@postgres:5432/ocms?sslmode=disable
+      DATABASE_URL: postgres://catalog_app:${CATALOG_DB_PASSWORD:?Run python3 scripts/dev-init.py}@postgres:5432/ocms?sslmode=disable
     depends_on:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
@@ -80,7 +83,7 @@ services:
       <<: *common
       SERVICE: transfer
       MEDIA_URL: http://worker:8080
-      DATABASE_URL: postgres://transfer_app:${APP_DB_PASSWORD}@postgres:5432/ocms?sslmode=disable
+      DATABASE_URL: postgres://transfer_app:${TRANSFER_DB_PASSWORD:?Run python3 scripts/dev-init.py}@postgres:5432/ocms?sslmode=disable
       CRYPTO_CONFIG: /run/secrets/crypto.yaml
       S3_ENDPOINT: s3:8333
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
@@ -95,7 +98,7 @@ services:
     environment:
       <<: *common
       SERVICE: search
-      DATABASE_URL: postgres://search_app:${APP_DB_PASSWORD}@postgres:5432/ocms?sslmode=disable
+      DATABASE_URL: postgres://search_app:${SEARCH_DB_PASSWORD:?Run python3 scripts/dev-init.py}@postgres:5432/ocms?sslmode=disable
       MEDIA_URL: http://worker:8080
       RUNTIME_URL: http://runtime:8080
       RECOMMENDATION_URL: http://recommender:8080
@@ -154,7 +157,7 @@ services:
     environment:
       <<: *common
       SERVICE: worker
-      DATABASE_URL: postgres://media_app:${APP_DB_PASSWORD}@postgres:5432/ocms?sslmode=disable
+      DATABASE_URL: postgres://media_app:${MEDIA_DB_PASSWORD:?Run python3 scripts/dev-init.py}@postgres:5432/ocms?sslmode=disable
       TRANSFER_URL: http://transfer:8080
       SEARCH_URL: http://search:8080
       RUNTIME_URL: http://runtime:8080
