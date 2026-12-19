@@ -1,6 +1,9 @@
 name: ocms
 x-app: &app
   image: ocms:local
+  build:
+    context: .
+    dockerfile: Dockerfile
   pull_policy: never
   restart: unless-stopped
   init: true
@@ -104,6 +107,11 @@ services:
     build:
       context: .
       dockerfile: runtime/Dockerfile
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: ${RUNTIME_MEMORY:-6g}
     environment:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       INFERENCE_DTYPE: ${INFERENCE_DTYPE:-float32}
