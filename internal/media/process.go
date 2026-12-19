@@ -46,9 +46,22 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
+
+// toolEnvironment passes only the variables external processors need so
+// untrusted media tools never inherit service credentials.
+func toolEnvironment() []string {
+	env := []string{"OMP_NUM_THREADS=1"}
+	for _, name := range []string{"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
 func command(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), "OMP_NUM_THREADS=1")
+	cmd.Env = toolEnvironment()
 	var out, diagnostic cappedOutput
 	cmd.Stdout = &out
 	cmd.Stderr = &diagnostic
