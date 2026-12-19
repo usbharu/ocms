@@ -174,6 +174,7 @@ export function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
   const uploadRunning = useRef(false);
+  const uploadAbort = useRef<AbortController | null>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
   const fileList = useRef<HTMLElement>(null);
@@ -1003,6 +1004,8 @@ export function App() {
   async function processUploads(tasks: UploadTask[], filterDuplicates = false) {
     if (!me || uploadRunning.current) return;
     uploadRunning.current = true;
+    const controller = new AbortController();
+    uploadAbort.current = controller;
     setError('');
     setProgress(0);
     const update = () => setUploadTasks((current) => [...current]);
@@ -1013,11 +1016,17 @@ export function App() {
         task.state = 'uploading';
         update();
         try {
-          await uploadFile(task, me.csrf_token, request, (value) => {
-            task.progress = value;
-            setProgress(value);
-            update();
-          });
+          await uploadFile(
+            task,
+            me.csrf_token,
+            request,
+            (value) => {
+              task.progress = value;
+              setProgress(value);
+              update();
+            },
+            controller.signal,
+          );
           task.state = 'completed';
         } catch {
           task.state = 'failed';
@@ -1062,9 +1071,14 @@ export function App() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      uploadAbort.current = null;
       uploadRunning.current = false;
       setProgress(null);
     }
+  }
+
+  function cancelUploads() {
+    uploadAbort.current?.abort();
   }
 
   function upload(files: File[]) {
@@ -1616,6 +1630,7 @@ export function App() {
                 tasks={uploadTasks}
                 busy={progress !== null}
                 onRetry={(task) => void processUploads([task])}
+                onCancel={cancelUploads}
               />
             )}
             <div className={`library ${selected ? 'has-selection' : ''}`}>
