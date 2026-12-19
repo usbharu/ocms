@@ -83,8 +83,10 @@ GitHub Releaseの公開に合わせて、次のイメージをGHCRへ公開し�
 
 | パッケージ | 用途 |
 |---|---|
-| [ocms](https://github.com/usbharu/ocms/pkgs/container/ocms) | Web画面とアプリケーションの共通イメージ。各サービスとDB移行に使用 |
-| [ocms-runtime](https://github.com/usbharu/ocms/pkgs/container/ocms-runtime) | タグ・キャラクター推定、意味検索、文字起こしと推薦に使用。CPU版とCUDAライブラリ同梱版を提供 |
+| [ocms](https://github.com/usbharu/ocms/pkgs/container/ocms) | Web画面とGoアプリケーションの共通イメージ。BFF・Catalog・Transfer・SearchとDB移行に使用 |
+| [ocms-worker](https://github.com/usbharu/ocms/pkgs/container/ocms-worker) | FFmpeg・Poppler・Tesseract・Chromaprint入りのメディア処理Workerイメージ |
+| [ocms-runtime](https://github.com/usbharu/ocms/pkgs/container/ocms-runtime) | タグ・キャラクター推定、意味検索、文字起こしに使用。CPU版とCUDAライブラリ同梱版を提供 |
+| [ocms-recommender](https://github.com/usbharu/ocms/pkgs/container/ocms-recommender) | お気に入りに基づく推薦を計算する軽量な推薦サービス |
 | [ocms-postgres](https://github.com/usbharu/ocms/pkgs/container/ocms-postgres) | 日本語全文検索・ベクトル検索用の拡張を含むPostgreSQL |
 
 バージョンは[Releases](https://github.com/usbharu/ocms/releases)で確認し、各イメージを同じReleaseにそろえてください。アプリとPostgreSQLにはReleaseタグ、Runtimeには末尾に `-cpu` または `-cuda` を付けたタグを指定します。モデルはイメージに含まれず、初回の推論時に取得します。

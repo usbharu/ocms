@@ -35,20 +35,39 @@ jobs:
             compat_alias: false
             build_args: OCMS_VERSION=${{ github.event.release.tag_name }}
             dockerfile: Dockerfile
+            target: app
+          - image: ocms-worker
+            description: 'OCMSのメディア解析・文字起こし・サムネイル生成を行うWorker。FFmpeg・Poppler・Tesseract・Chromaprintを同梱した用途別イメージです。'
+            suffix: '-worker'
+            tag_suffix: ''
+            compat_alias: false
+            build_args: OCMS_VERSION=${{ github.event.release.tag_name }}
+            dockerfile: Dockerfile
+            target: worker
+          - image: ocms-recommender
+            description: 'OCMSのお気に入りに基づく推薦を計算する軽量な推薦サービス。推論モデルやONNX Runtimeは同梱しません。'
+            suffix: '-recommender'
+            tag_suffix: ''
+            compat_alias: false
+            build_args: ''
+            dockerfile: runtime/Dockerfile.recommender
+            target: ''
           - image: ocms-runtime-cpu
-            description: 'OCMSのタグ・キャラクター推定、意味検索、文字起こしと、お気に入りに基づく推薦に使う推論Runtime。CPU版とCUDAライブラリ同梱版を提供します。現在の推論はCPUで実行します。'
+            description: 'OCMSのタグ・キャラクター推定、意味検索と文字起こしに使う推論Runtime。CPU版とCUDAライブラリ同梱版を提供します。現在の推論はCPUで実行します。'
             suffix: '-runtime'
             tag_suffix: '-cpu'
             compat_alias: false
             build_args: RUNTIME_VARIANT=cpu
             dockerfile: runtime/Dockerfile
+            target: ''
           - image: ocms-runtime-cuda
-            description: 'OCMSのタグ・キャラクター推定、意味検索、文字起こしと、お気に入りに基づく推薦に使う推論Runtime。CPU版とCUDAライブラリ同梱版を提供します。現在の推論はCPUで実行します。'
+            description: 'OCMSのタグ・キャラクター推定、意味検索と文字起こしに使う推論Runtime。CPU版とCUDAライブラリ同梱版を提供します。現在の推論はCPUで実行します。'
             suffix: '-runtime'
             tag_suffix: '-cuda'
             compat_alias: true
             build_args: RUNTIME_VARIANT=cuda
             dockerfile: runtime/Dockerfile
+            target: ''
           - image: ocms-postgres
             description: 'OCMSのファイル情報と検索索引を保存するPostgreSQL。日本語全文検索用のPGroongaと、ベクトル検索用のpgvectorを同梱しています。'
             suffix: '-postgres'
@@ -56,6 +75,7 @@ jobs:
             compat_alias: false
             build_args: ''
             dockerfile: infra/postgres/Dockerfile
+            target: ''
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,6 +117,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
           build-args: ${{ matrix.build_args }}

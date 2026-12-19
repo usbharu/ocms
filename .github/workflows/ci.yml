@@ -134,15 +134,27 @@ jobs:
         include:
           - image: ocms
             dockerfile: Dockerfile
+            target: app
+            build_args: ''
+          - image: ocms-worker
+            dockerfile: Dockerfile
+            target: worker
+            build_args: ''
+          - image: ocms-recommender
+            dockerfile: runtime/Dockerfile.recommender
+            target: ''
             build_args: ''
           - image: ocms-runtime-cpu
             dockerfile: runtime/Dockerfile
+            target: ''
             build_args: RUNTIME_VARIANT=cpu
           - image: ocms-runtime-cuda
             dockerfile: runtime/Dockerfile
+            target: ''
             build_args: RUNTIME_VARIANT=cuda
           - image: ocms-postgres
             dockerfile: infra/postgres/Dockerfile
+            target: ''
             build_args: ''
     steps:
       - uses: actions/checkout@v7
@@ -153,6 +165,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: false
           build-args: ${{ matrix.build_args }}

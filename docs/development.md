@@ -41,15 +41,17 @@ GitHub Actionsの `CI` は、ブランチへのpushとPull Requestで次を実�
 - DB移行：実PostgreSQLの使い捨てコンテナで `scripts/migration-integration.py` を実行し、適用・排他・復旧・Composeの起動抑止を確認します。
 - SPA：Node.js 24で `npm ci`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
 - Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`。モデルのダウンロードは不要です。
-- Docker：アプリ・CPU版Runtime・CUDA版Runtime・PostgreSQLの4イメージを `linux/amd64` 向けにビルドします。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
+- Docker：アプリ・Worker・Recommender・CPU版Runtime・CUDA版Runtime・PostgreSQLの6イメージを `linux/amd64` 向けにビルドします。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
 
-GitHub Releaseを公開すると（`release: published`）、`Release images` がReleaseのタグのコードでGo・SPA・Runtimeの検証を再実行し、すべて成功した後に4イメージをビルドしてGHCRへpushします。Runtimeは公開前にもイメージ内で検査し、失敗した版はpushしません。ドラフト保存やGitタグのpushだけでは公開しません。プレリリースも対象です。[GitHub公式の公開手順](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)に沿って、認証には自動発行される `GITHUB_TOKEN` を使い、公開ジョブだけに `packages: write` を付与しています。追加のPATやSecret登録は不要です。
+GitHub Releaseを公開すると（`release: published`）、`Release images` がReleaseのタグのコードでGo・SPA・Runtimeの検証を再実行し、すべて成功した後に6イメージをビルドしてGHCRへpushします。Runtimeは公開前にもイメージ内で検査し、失敗した版はpushしません。ドラフト保存やGitタグのpushだけでは公開しません。プレリリースも対象です。[GitHub公式の公開手順](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)に沿って、認証には自動発行される `GITHUB_TOKEN` を使い、公開ジョブだけに `packages: write` を付与しています。追加のPATやSecret登録は不要です。
 
 | Dockerfile | 公開先（このリポジトリの場合） | 内容 |
 |---|---|---|
-| `Dockerfile` | `ghcr.io/usbharu/ocms` | SPAとGoの5サービス共通イメージ。`SERVICE` で役割を選択 |
+| `Dockerfile`（app） | `ghcr.io/usbharu/ocms` | SPAとGoの5サービス共通の軽量イメージ。`SERVICE` で役割を選択 |
+| `Dockerfile`（worker） | `ghcr.io/usbharu/ocms-worker` | メディア処理用ツールを同梱したWorkerイメージ |
 | `runtime/Dockerfile`（CPU） | `ghcr.io/usbharu/ocms-runtime:v1.2.3-cpu` | CUDA依存を除いたRuntime。CPUサーバー向け |
 | `runtime/Dockerfile`（CUDA） | `ghcr.io/usbharu/ocms-runtime:v1.2.3-cuda` | CUDA 12・cuDNN 9版ONNX Runtimeを含む互換イメージ |
+| `runtime/Dockerfile.recommender` | `ghcr.io/usbharu/ocms-recommender` | 推論Runtimeを含まない軽量な推薦サービス |
 | `infra/postgres/Dockerfile` | `ghcr.io/usbharu/ocms-postgres` | PGroonga・pgvector入りPostgreSQL |
 
 アプリとPostgreSQLはReleaseタグ（例：`v1.2.3`）をそのまま使います。Runtimeは同じリポジトリに`v1.2.3-cpu`・`v1.2.3-cuda`を公開します。通常Releaseには`latest-cpu`・`latest-cuda`も付けます。既存利用者向けの`v1.2.3`・`latest`は従来どおりCUDA版の別名にします。Dockerのタグとして有効な名前（英数字・`_` で始まり、英数字・`_`・`.`・`-` の128文字以内。Runtimeは`-cuda`を含む）を使ってください。通常のReleaseには `latest` も付け、プレリリースでは更新しません。`latest` は最後に公開処理が成功した通常Releaseを指し、過去バージョンの再実行でも更新されます。バージョンを固定する場合はReleaseタグまたはdigestを指定してください。
@@ -66,6 +68,8 @@ GitHubリポジトリのActionsを有効にし、組織のポリシーでもPack
 
 ```sh
 docker pull ghcr.io/usbharu/ocms:v1.2.3
+docker pull ghcr.io/usbharu/ocms-worker:v1.2.3
+docker pull ghcr.io/usbharu/ocms-recommender:v1.2.3
 docker pull ghcr.io/usbharu/ocms-runtime:v1.2.3-cpu
 # CUDAライブラリ同梱版を選ぶ場合
 docker pull ghcr.io/usbharu/ocms-runtime:v1.2.3-cuda
