@@ -196,18 +196,18 @@ export default function TagGraph({
       if (!fitting) fitAfterLayout = false;
     };
     cy.on('zoom pan', preserveViewport);
-    const runLayout = (fitWhenDone: boolean) => {
+    const runLayout = (fitWhenDone: boolean, live = false) => {
       const version = ++generation;
       layout?.stop();
       fitAfterLayout = fitWhenDone;
-      setArranging(true);
+      setArranging(!live);
       const options = {
         name: 'cola',
         animate: motion,
         infinite: false,
-        centerGraph: true,
+        centerGraph: !live,
         refresh: 2,
-        maxSimulationTime: 2400,
+        maxSimulationTime: live ? 3000 : 2400,
         fit: false,
         randomize: fitWhenDone,
         avoidOverlap: true,
@@ -234,7 +234,7 @@ export default function TagGraph({
     toggleMotion.current = () => {
       motion = !motion;
       setMoving(motion);
-      if (motion) runLayout(false);
+      if (motion) runLayout(false, true);
       else {
         ++generation;
         layout?.stop();
@@ -277,6 +277,9 @@ export default function TagGraph({
       updateHighlightedLabels();
     });
     cy.on('select', 'node', updateHighlightedLabels);
+    cy.on('dragfree', 'node', () => {
+      if (motion && !document.hidden) runLayout(false, true);
+    });
     const observer = new ResizeObserver(() => {
       fitting = true;
       fitGraph();
