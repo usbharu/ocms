@@ -237,23 +237,27 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 	defer end()
 	started := time.Now()
 	defer platform.Duration(ctx, "media.search.duration", started)
+	fail := func(err error) { platform.RespondError(w, err) }
+
+	// Phase 1: brief consistent read of the cache, session and recent history.
+	// Only the per-principal advisory lock is taken here; no connection survives
+	// into the external Catalog/Recommender requests below.
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
-		platform.RespondError(w, err)
+		fail(err)
 		return
 	}
-	defer tx.Rollback(ctx)
-	// Serialize only this principal's session/cache/history updates, without queuing.
 	var locked bool
 	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, principal).Scan(&locked); err != nil {
-		platform.RespondError(w, err)
+		tx.Rollback(ctx)
+		fail(err)
 		return
 	}
 	if !locked {
+		tx.Rollback(ctx)
 		platform.Error(w, 503, "RECOMMENDATION_BUSY")
 		return
 	}
-	fail := func(err error) { platform.RespondError(w, err) }
 	var cache personalCache
 	var fingerprint string
 	var raw []byte
@@ -262,9 +266,64 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 	if err == nil {
 		cacheHit = true
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		tx.Rollback(ctx)
 		fail(err)
 		return
 	}
+	type savedSession struct {
+		fingerprint, engine string
+		conditions          []byte
+		status              string
+		ids                 []string
+		scores              []float64
+	}
+	var saved savedSession
+	if sessionID != "" {
+		err = tx.QueryRow(ctx, `SELECT fingerprint,engine_version,conditions,status,asset_ids::text[],scores FROM search.recommendation_sessions WHERE id=$1 AND principal_id=$2 AND expires_at>now()`, sessionID, principal).Scan(&saved.fingerprint, &saved.engine, &saved.conditions, &saved.status, &saved.ids, &saved.scores)
+		if errors.Is(err, pgx.ErrNoRows) {
+			tx.Rollback(ctx)
+			platform.Error(w, 409, "RECOMMENDATION_SESSION_EXPIRED")
+			return
+		}
+		if err != nil {
+			tx.Rollback(ctx)
+			fail(err)
+			return
+		}
+	}
+	recent := map[string]bool{}
+	var previous []string
+	if sessionID == "" {
+		history, err := tx.Query(ctx, `SELECT asset_ids::text[] FROM search.recommendation_history WHERE principal_id=$1 AND created_at>now()-interval '24 hours' ORDER BY created_at DESC,id DESC LIMIT 3`, principal)
+		if err != nil {
+			tx.Rollback(ctx)
+			fail(err)
+			return
+		}
+		for history.Next() {
+			var items []string
+			if err = history.Scan(&items); err != nil {
+				break
+			}
+			if previous == nil {
+				previous = items
+			}
+			for _, id := range items {
+				recent[id] = true
+			}
+		}
+		err = history.Err()
+		history.Close()
+		if err != nil {
+			tx.Rollback(ctx)
+			fail(err)
+			return
+		}
+	}
+	tx.Rollback(ctx)
+
+	// Phase 2: external metadata and engine calls happen without any transaction
+	// or pooled database connection held.
 	var data contracts.RecommendationDataset
 	datasetURL := s.Catalog + "/internal/recommendation-dataset"
 	if err = platform.Call(ctx, "GET", datasetURL+"?fingerprint="+url.QueryEscape(fingerprint), principal, nil, &data); err != nil {
@@ -284,26 +343,19 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 		}
 	}
 	fingerprint = data.Fingerprint
+	cacheSaved := false
 	var ids []string
 	var scores []float64
 	status := "ready"
 	if sessionID != "" {
-		var savedFingerprint, engine string
-		var savedConditions []byte
-		err = tx.QueryRow(ctx, `SELECT fingerprint,engine_version,conditions,status,asset_ids::text[],scores FROM search.recommendation_sessions WHERE id=$1 AND principal_id=$2 AND expires_at>now()`, sessionID, principal).Scan(&savedFingerprint, &engine, &savedConditions, &status, &ids, &scores)
-		if errors.Is(err, pgx.ErrNoRows) {
-			platform.Error(w, 409, "RECOMMENDATION_SESSION_EXPIRED")
-			return
-		}
-		if err != nil {
-			fail(err)
-			return
-		}
-		var saved personalConditions
-		if json.Unmarshal(savedConditions, &saved) != nil || !reflect.DeepEqual(saved, conditions) || savedFingerprint != fingerprint || engine != recommendationEngineVersion {
+		var recorded personalConditions
+		if json.Unmarshal(saved.conditions, &recorded) != nil || !reflect.DeepEqual(recorded, conditions) || saved.fingerprint != fingerprint || saved.engine != recommendationEngineVersion {
 			platform.Error(w, 409, "RECOMMENDATION_SESSION_STALE")
 			return
 		}
+		status = saved.status
+		ids = saved.ids
+		scores = saved.scores
 	} else {
 		if !cacheHit {
 			var response struct {
@@ -325,41 +377,10 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 				fail(err)
 				return
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO search.recommendation_cache(principal_id,fingerprint,engine_version,pool,expires_at) VALUES($1,$2,$3,$4,now()+interval '24 hours') ON CONFLICT(principal_id) DO UPDATE SET fingerprint=excluded.fingerprint,engine_version=excluded.engine_version,pool=excluded.pool,expires_at=excluded.expires_at`, principal, fingerprint, recommendationEngineVersion, raw)
-			if err != nil {
-				fail(err)
-				return
-			}
+			cacheSaved = true
 		}
 		status = cache.Status
 		pool, features := personalCandidates(cache, conditions)
-		history, err := tx.Query(ctx, `SELECT asset_ids::text[] FROM search.recommendation_history WHERE principal_id=$1 AND created_at>now()-interval '24 hours' ORDER BY created_at DESC,id DESC LIMIT 3`, principal)
-		if err != nil {
-			fail(err)
-			return
-		}
-		recent := map[string]bool{}
-		var previous []string
-		for history.Next() {
-			var items []string
-			if err = history.Scan(&items); err != nil {
-				history.Close()
-				fail(err)
-				return
-			}
-			if previous == nil {
-				previous = items
-			}
-			for _, id := range items {
-				recent[id] = true
-			}
-		}
-		err = history.Err()
-		history.Close()
-		if err != nil {
-			fail(err)
-			return
-		}
 		var seed [16]byte
 		if _, err = rand.Read(seed[:]); err != nil {
 			fail(err)
@@ -380,20 +401,10 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 				break
 			}
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO search.recommendation_sessions(principal_id,fingerprint,engine_version,conditions,status,asset_ids,scores) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text`, principal, fingerprint, recommendationEngineVersion, conditionJSON, status, ids, scores).Scan(&sessionID)
-		if err != nil {
-			fail(err)
-			return
-		}
-		if len(ids) > 0 {
-			_, err = tx.Exec(ctx, `INSERT INTO search.recommendation_history(principal_id,asset_ids) VALUES($1,$2)`, principal, ids[:min(24, len(ids))])
-			if err != nil {
-				fail(err)
-				return
-			}
-		}
 	}
-	// Authorization is performed for each page even on a cached/resumed session.
+
+	// Approval for the page and a final fingerprint check happen outside the
+	// database transaction as well.
 	start := min((page-1)*200, len(ids))
 	stop := min(start+200, len(ids))
 	var authorized struct {
@@ -435,6 +446,37 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 		commonTags := commonFavoriteLabels(tags, a.Tags)
 		commonChars := commonFavoriteLabels(chars, a.Characters)
 		out = append(out, recommendation{result: result{Asset: a}, Score: 100 * scores[i], CommonTags: commonTags, CommonCharacters: commonChars})
+	}
+
+	// Phase 3: commit cache, session/history and retention in one short
+	// transaction after external I/O has completed.
+	tx, err = s.DB.Begin(ctx)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, principal); err != nil {
+		fail(err)
+		return
+	}
+	if cacheSaved {
+		if _, err = tx.Exec(ctx, `INSERT INTO search.recommendation_cache(principal_id,fingerprint,engine_version,pool,expires_at) VALUES($1,$2,$3,$4,now()+interval '24 hours') ON CONFLICT(principal_id) DO UPDATE SET fingerprint=excluded.fingerprint,engine_version=excluded.engine_version,pool=excluded.pool,expires_at=excluded.expires_at`, principal, fingerprint, recommendationEngineVersion, raw); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if sessionID == "" {
+		if err = tx.QueryRow(ctx, `INSERT INTO search.recommendation_sessions(principal_id,fingerprint,engine_version,conditions,status,asset_ids,scores) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text`, principal, fingerprint, recommendationEngineVersion, conditionJSON, status, ids, scores).Scan(&sessionID); err != nil {
+			fail(err)
+			return
+		}
+		if len(ids) > 0 {
+			if _, err = tx.Exec(ctx, `INSERT INTO search.recommendation_history(principal_id,asset_ids) VALUES($1,$2)`, principal, ids[:min(24, len(ids))]); err != nil {
+				fail(err)
+				return
+			}
+		}
 	}
 	// Bounded retention; no external janitor is needed. Other principals' rows are
 	// cleaned on their next request, avoiding cross-user write locks here.

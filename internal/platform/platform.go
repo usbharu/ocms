@@ -22,8 +22,30 @@ func Env(k, fallback string) string {
 	}
 	return fallback
 }
+
+// DBPoolConfig is explicit so a CPU-based default cannot starve services that
+// coordinate short database work with slower external requests.
+func DBPoolConfig(rawURL string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	maxConns := PositiveIntEnv("DB_MAX_CONNS", 16, 256)
+	minConns := PositiveIntEnv("DB_MIN_CONNS", min(2, maxConns), maxConns)
+	cfg.MaxConns = int32(maxConns)
+	cfg.MinConns = int32(minConns)
+	cfg.MaxConnLifetime = time.Hour
+	cfg.MaxConnIdleTime = 30 * time.Minute
+	cfg.HealthCheckPeriod = time.Minute
+	return cfg, nil
+}
+
 func DB(ctx context.Context) (*pgxpool.Pool, error) {
-	return pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	cfg, err := DBPoolConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return nil, errors.New("invalid database configuration")
+	}
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

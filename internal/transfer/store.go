@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"ocms/internal/cryptostore"
 	"ocms/internal/platform"
@@ -34,17 +33,9 @@ func storeError(w http.ResponseWriter, err error) {
 }
 
 // store is used by originals and derivatives. A stable operation ID recovers an
-// uncertain DB commit without deleting possibly committed S3 objects.
+// uncertain DB commit without deleting possibly committed S3 objects. The
+// pooled connection is never held across S3 I/O or response streaming.
 func (s *Service) store(ctx context.Context, body io.Reader, size int64, operation string) (string, error) {
-	conn, err := s.DB.Acquire(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Release()
-	return s.storeWithConn(ctx, conn, body, size, operation)
-}
-
-func (s *Service) storeWithConn(ctx context.Context, conn *pgxpool.Conn, body io.Reader, size int64, operation string) (string, error) {
 	ctx, end := platform.Span(ctx, "transfer.encrypt_stream")
 	defer end()
 	started := time.Now()
@@ -52,23 +43,8 @@ func (s *Service) storeWithConn(ctx context.Context, conn *pgxpool.Conn, body io
 	if size < 0 || size > s.MaxSize {
 		return "", &storeFailure{413, "UPLOAD_TOO_LARGE"}
 	}
-	var err error
-	var locked bool
-	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, operation).Scan(&locked); err != nil {
-		return "", err
-	}
-	if !locked {
-		return "", &storeFailure{409, "UPLOAD_IN_PROGRESS"}
-	}
-	defer func() {
-		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, e := conn.Exec(c, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, operation); e != nil {
-			_ = conn.Conn().Close(c)
-		}
-	}()
 	var existing string
-	err = conn.QueryRow(ctx, `SELECT blob_id FROM storage.upload_objects WHERE upload_id=$1 AND state='stored'`, operation).Scan(&existing)
+	err := s.DB.QueryRow(ctx, `SELECT blob_id FROM storage.upload_objects WHERE upload_id=$1 AND state='stored'`, operation).Scan(&existing)
 	if err == nil {
 		return existing, nil
 	}
@@ -77,7 +53,7 @@ func (s *Service) storeWithConn(ctx context.Context, conn *pgxpool.Conn, body io
 	}
 	blob := id()
 	objectKey := "blobs/" + blob
-	if _, err = conn.Exec(ctx, `INSERT INTO storage.upload_objects(id,upload_id,object_key,state) VALUES($1,$2,$3,'writing')`, blob, operation, objectKey); err != nil {
+	if _, err = s.DB.Exec(ctx, `INSERT INTO storage.upload_objects(id,upload_id,object_key,state) VALUES($1,$2,$3,'writing')`, blob, operation, objectKey); err != nil {
 		return "", err
 	}
 	dek, prefix := cryptostore.Random(32), cryptostore.Random(8)
@@ -105,11 +81,28 @@ func (s *Service) storeWithConn(ctx context.Context, conn *pgxpool.Conn, body io
 	platform.Count(ctx, "media.crypto.bytes", size)
 	ctx, dedupEnd := platform.Span(ctx, "transfer.deduplicate")
 	defer dedupEnd()
-	tx, err := conn.Begin(ctx)
+	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, operation); err != nil {
+		return "", err
+	}
+	err = tx.QueryRow(ctx, `SELECT blob_id FROM storage.upload_objects WHERE upload_id=$1 AND state='stored'`, operation).Scan(&existing)
+	if err == nil {
+		if _, err = tx.Exec(ctx, `UPDATE storage.upload_objects SET state='duplicate' WHERE id=$1 AND state='writing'`, blob); err == nil {
+			err = tx.Commit(ctx)
+		}
+		if err != nil {
+			return "", err
+		}
+		s.cleanupObject(ctx, s.DB, blob, objectKey)
+		return existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
 	var winner string
 	err = tx.QueryRow(ctx, `INSERT INTO storage.blobs(id,sha256,size_bytes,bucket,object_key,master_key_id,encrypted_dek,dek_wrap_nonce,ctr_nonce_prefix) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(sha256,size_bytes) DO NOTHING RETURNING id`, blob, hash.Sum(nil), size, s.Bucket, objectKey, keyID, wrapped, nonce, prefix).Scan(&winner)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -123,7 +116,7 @@ func (s *Service) storeWithConn(ctx context.Context, conn *pgxpool.Conn, body io
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE storage.upload_objects SET state='duplicate' WHERE id=$1`, blob)
 		if err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO storage.upload_objects(id,upload_id,object_key,blob_id,state) VALUES($1,$2,$3,$4,'stored')`, id(), operation, "reference/"+blob, winner)
+			_, err = tx.Exec(ctx, `INSERT INTO storage.upload_objects(id,upload_id,object_key,blob_id,state) VALUES($1,$2,$3,$4,'stored') ON CONFLICT DO NOTHING`, id(), operation, "reference/"+blob, winner)
 		}
 	}
 	if err == nil {
@@ -135,7 +128,7 @@ func (s *Service) storeWithConn(ctx context.Context, conn *pgxpool.Conn, body io
 	if winner != blob {
 		platform.Count(ctx, "media.dedup.hits", 1)
 		platform.Count(ctx, "media.dedup.saved_bytes", size)
-		s.cleanupObject(ctx, conn, blob, objectKey)
+		s.cleanupObject(ctx, s.DB, blob, objectKey)
 	}
 	return winner, nil
 }

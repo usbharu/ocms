@@ -31,6 +31,7 @@ type Service struct {
 	Keys            *cryptostore.Keyring
 	Bucket, Catalog string
 	MaxSize         int64
+	locks           operationLocks
 }
 
 func New(ctx context.Context, db *pgxpool.Pool, max int64) (*Service, error) {
@@ -326,23 +327,13 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, i := range items {
-		conn, e := s.DB.Acquire(ctx)
-		if e != nil {
+		var safe bool
+		if e := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM storage.upload_objects u WHERE u.id=$1 AND u.state IN ('writing','duplicate') AND NOT EXISTS(SELECT 1 FROM storage.blobs b WHERE b.object_key=u.object_key))`, i.id).Scan(&safe); e != nil {
 			return e
 		}
-		var locked bool
-		e = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, i.upload).Scan(&locked)
-		if e == nil && locked {
-			var safe bool
-			e = conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM storage.upload_objects u WHERE u.id=$1 AND u.state IN ('writing','duplicate') AND NOT EXISTS(SELECT 1 FROM storage.blobs b WHERE b.object_key=u.object_key))`, i.id).Scan(&safe)
-			if e == nil && safe {
-				s.cleanupObject(ctx, conn, i.id, i.key)
-			}
-			if _, e = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, i.upload); e != nil {
-				_ = conn.Conn().Close(context.Background())
-			}
+		if safe {
+			s.cleanupObject(ctx, s.DB, i.id, i.key)
 		}
-		conn.Release()
 	}
 	return nil
 }
