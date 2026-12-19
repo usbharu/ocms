@@ -282,6 +282,9 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 			if e != nil {
 				return e
 			}
+			for _, path := range []string{frame, display, out} {
+				_ = os.Remove(path)
+			}
 			if text != "" {
 				index.Passages = append(index.Passages, contracts.Passage{Kind: "ocr", Content: text})
 			}
@@ -305,11 +308,13 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 					if err = s.storeOutput(ctx, j, out, "video.mp4-v1", "video/mp4"); err != nil {
 						return err
 					}
+					_ = os.Remove(out)
 				}
 				h, e := hashImage(ctx, frame)
 				if e != nil {
 					return e
 				}
+				_ = os.Remove(frame)
 				ms := int64(n * 5000)
 				index.Hashes = append(index.Hashes, contracts.Hash{Kind: "video_frame", Ordinal: n, Frame: &ms, Hash: h})
 			}
@@ -321,6 +326,7 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 			if err = s.storeOutput(ctx, j, out, "audio.opus-v1", "audio/ogg"); err != nil {
 				return err
 			}
+			_ = os.Remove(out)
 		default:
 			return processingError("MEDIA_UNSUPPORTED")
 		}
@@ -393,6 +399,7 @@ func (s *Service) processPDF(ctx context.Context, j contracts.Job, input, dir st
 	if _, err = command(ctx, "pdftotext", input, textPath); err != nil {
 		return err
 	}
+	defer os.Remove(textPath)
 	textFile, err := os.Open(textPath)
 	if err != nil {
 		return err
@@ -483,6 +490,9 @@ func (s *Service) processPDFPage(ctx context.Context, j contracts.Job, dir strin
 	var result pdfPageResult
 	imagePath := filepath.Join(dir, fmt.Sprintf("preview-%d.png", page.number))
 	display := filepath.Join(dir, fmt.Sprintf("display-%d.webp", page.number))
+	defer os.Remove(page.rendered)
+	defer os.Remove(imagePath)
+	defer os.Remove(display)
 	if err := previewAndThumbnail(ctx, page.rendered, imagePath, display, false); err != nil {
 		return result, err
 	}
@@ -511,12 +521,6 @@ func (s *Service) processPDFPage(ctx context.Context, j contracts.Job, dir strin
 	}
 	if content != "" {
 		result.passage = &contracts.Passage{Kind: kind, Ordinal: number - 1, Page: &number, Content: content}
-	}
-	if err = os.Remove(imagePath); err != nil {
-		return result, err
-	}
-	if err = os.Remove(display); err != nil {
-		return result, err
 	}
 	return result, nil
 }
@@ -590,6 +594,7 @@ func (s *Service) audioAnalysis(ctx context.Context, input, dir string, index *c
 			return err
 		}
 		data, err := os.ReadFile(path)
+		_ = os.Remove(path)
 		if err != nil {
 			return err
 		}

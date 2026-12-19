@@ -14,6 +14,14 @@ func jobTimeout() time.Duration {
 	return time.Duration(platform.PositiveIntEnv("MEDIA_JOB_TIMEOUT_SECONDS", 7200, 86400)) * time.Second
 }
 
+// retryDelay keeps retries spread out long enough for transient Search/Runtime
+// outages to recover instead of exhausting all attempts within about 70s.
+func retryDelay(attempts int) int64 {
+	attempts = max(1, attempts)
+	delay := int64(30) * int64(attempts) * int64(attempts)
+	return min(delay, 3600)
+}
+
 func concurrencyEnv(name string, defaultValue int) (int, error) {
 	value := os.Getenv(name)
 	if value == "" {

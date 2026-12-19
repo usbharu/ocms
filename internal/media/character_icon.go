@@ -88,11 +88,24 @@ func (s *Service) characterIcon(ctx context.Context, j contracts.Job) error {
 	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(mime, "image/") {
+	if !strings.HasPrefix(mime, "image/") || !contracts.ValidMediaMIME(mime) {
 		return processingError("MEDIA_UNSUPPORTED")
 	}
 	input, err := s.download(ctx, j, dir)
 	if err != nil {
+		return err
+	}
+	source, err := os.Open(input)
+	if err != nil {
+		return err
+	}
+	header := make([]byte, 512)
+	n, _ := source.Read(header)
+	source.Close()
+	if !contracts.ValidMediaMagic(mime, header[:n]) {
+		return processingError("MIME_MISMATCH")
+	}
+	if _, err = probe(ctx, input); err != nil {
 		return err
 	}
 	frame := filepath.Join(dir, "face.png")
