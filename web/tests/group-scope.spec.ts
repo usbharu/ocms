@@ -37,6 +37,105 @@ async function mockAPI(route: import('@playwright/test').Route) {
   return false;
 }
 
+test('changing target groups keeps tag, kind, ratings and sort filters', async ({
+  page,
+}) => {
+  await mockAuth(page);
+  const lists: URL[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    if (await mockAPI(route)) return;
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/v1/assets') {
+      lists.push(url);
+      return route.fulfill({ json: { assets: [asset], total: 1 } });
+    }
+    if (url.pathname.endsWith('/renditions'))
+      return route.fulfill({ json: { renditions: [] } });
+    if (url.pathname.endsWith('/jobs'))
+      return route.fulfill({ json: { jobs: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(
+    '/library?tag=旅行&kind=image&ratings=general&sort=updated_desc',
+  );
+  await expect(
+    page.getByRole('heading', { name: 'タグ：旅行', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '対象グループ' }).click();
+  await page.getByRole('checkbox', { name: '旅行', exact: true }).check();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  const filters = (url: URL) => ({
+    groups: url.searchParams.getAll('group_id'),
+    tag: url.searchParams.get('tag'),
+    kind: url.searchParams.get('kind'),
+    ratings: url.searchParams.get('ratings'),
+    sort: url.searchParams.get('sort'),
+  });
+  await expect
+    .poll(() => lists.at(-1) && filters(lists.at(-1) as URL))
+    .toEqual({
+      groups: ['default', travelId],
+      tag: '旅行',
+      kind: 'image',
+      ratings: 'general',
+      sort: 'updated_desc',
+    });
+  expect(filters(new URL(page.url()))).toEqual({
+    groups: ['default', travelId],
+    tag: '旅行',
+    kind: 'image',
+    ratings: 'general',
+    sort: 'updated_desc',
+  });
+});
+
+test('changing target groups in text search keeps kind, ratings and sort', async ({
+  page,
+}) => {
+  await mockAuth(page);
+  const searches: unknown[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    if (await mockAPI(route)) return;
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/api/v1/search') {
+      searches.push(request.postDataJSON());
+      return route.fulfill({ json: { assets: [asset] } });
+    }
+    if (url.pathname.endsWith('/renditions'))
+      return route.fulfill({ json: { renditions: [] } });
+    if (url.pathname.endsWith('/jobs'))
+      return route.fulfill({ json: { jobs: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(
+    '/library?q=sample&mode=semantic&kind=image&ratings=general&sort=updated_desc',
+  );
+  await expect(
+    page.getByRole('heading', { name: '「sample」の検索結果', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '対象グループ' }).click();
+  await page.getByRole('checkbox', { name: '旅行', exact: true }).check();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  await expect
+    .poll(() => searches.at(-1))
+    .toEqual({
+      group_id: ['default', travelId],
+      query: 'sample',
+      mode: 'semantic',
+      limit: 200,
+      media_types: ['image'],
+      ratings: ['general'],
+    });
+  const params = new URL(page.url()).searchParams;
+  expect(params.getAll('group_id')).toEqual(['default', travelId]);
+  expect(params.get('q')).toBe('sample');
+  expect(params.get('mode')).toBe('semantic');
+  expect(params.get('kind')).toBe('image');
+  expect(params.get('ratings')).toBe('general');
+  expect(params.get('sort')).toBe('updated_desc');
+});
+
 test('library search selects multiple target groups and all is exclusive', async ({
   page,
 }) => {
