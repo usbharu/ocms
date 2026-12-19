@@ -155,7 +155,7 @@ erDiagram
 | `search` | `passages`, `perceptual_hashes`, `audio_fingerprints`, `embeddings`, `recommendation_cache`, `recommendation_sessions`, `recommendation_history` | Search |
 | `public` | `schema_migrations` | DB移行管理者（golang-migrate） |
 
-推論結果のテーブル・列名は、CL Tagger v2への移行後も既存の`wd14_*`を内部識別子として維持する。
+推論結果のテーブルは `catalog.tag_results`・`catalog.character_results`・`catalog.rating_results`、Asset列は `tagged`・`characters_tagged`・`rated` とし、マイグレーション022で旧 `wd14_*` 名から改名する。
 
 ### 4.3 主要DDL（設計ベースライン）
 
@@ -655,7 +655,7 @@ Workerは派生画像を `GET /internal/blobs/{sourceBlobId}/content?rendition={
 
 レーティングは `general < sensitive < questionable < explicit` の順とし、動画・PDFはサンプルフレーム・全ページの判定のうち最も制限の強い段階を採用する。音声などの対象外ファイルと判定前のAssetは `unrated` とする。推論結果は `catalog.rating_results(blob_id, rating, model_id, model_revision, created_at)` に保存する。`rating` は4段階のいずれかに制約し、Blobを主キーとする。Assetは `rating`・`rating_manual`・`rated` を持ち、Asset行のロック下で自動判定を一度だけ適用する。手動設定後は再試行・状態同期でも上書きしない。重複Assetへは保存した推論結果だけを適用する。008は完了済みタグJobを再実行し、既存ファイルも判定する。一般タグとキャラクターの適用済み状態は保持する。
 
-015は旧WD14の推論結果を破棄し、既存のタグ・キャラクター・レーティングを保持したまま、完了済みのタグJobを再実行してCL Tagger v2の結果を追加する。既存タグが多い場合は512件の上限までしか追加されない。テーブル・列名は移行前との互換性のため`wd14_*`を維持する。
+015は旧WD14の推論結果を破棄し、既存のタグ・キャラクター・レーティングを保持したまま、完了済みのタグJobを再実行してCL Tagger v2の結果を追加する。既存タグが多い場合は512件の上限までしか追加されない。テーブル・列名は当時 `wd14_*` としていたが、マイグレーション022で上記の内部名へ改名する。
 
 017は既存のAssetタグ・キャラクター・推論結果に残る空白を`_`へ置換し、正規化後に同名となる要素は先に現れたものを残して統合する。空のタグは削除する。完了済みJobの再実行や再推論は行わない。
 
