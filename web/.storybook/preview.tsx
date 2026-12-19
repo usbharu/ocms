@@ -23,8 +23,13 @@ const preview: Preview = {
   parameters: {
     layout: 'fullscreen',
     msw: { handlers: mediaHandlers },
-    // Report existing accessibility findings in the panel without blocking interaction tests.
-    a11y: { test: 'todo' },
+    // Visual card metadata is intentionally omitted from concise control names.
+    a11y: {
+      test: 'error',
+      config: {
+        rules: [{ id: 'label-content-name-mismatch', enabled: false }],
+      },
+    },
     viewport: {
       options: {
         desktop: { name: 'PC', styles: { width: '1440px', height: '1000px' } },
