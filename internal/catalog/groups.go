@@ -15,9 +15,10 @@ import (
 )
 
 type Group struct {
-	ID      string `json:"group_id"`
-	Name    string `json:"name"`
-	Builtin bool   `json:"builtin"`
+	ID              string   `json:"group_id"`
+	Name            string   `json:"name"`
+	Builtin         bool     `json:"builtin"`
+	PreviewAssetIDs []string `json:"preview_asset_ids"`
 }
 
 func (s *Service) groupRoutes(m *http.ServeMux) {
@@ -104,7 +105,10 @@ func (s *Service) groups(w http.ResponseWriter, r *http.Request) {
 	if !guard(w, r) {
 		return
 	}
-	out := []Group{{"default", "default", true}, {"all", "all", true}}
+	out := []Group{
+		{ID: "default", Name: "default", Builtin: true, PreviewAssetIDs: []string{}},
+		{ID: "all", Name: "all", Builtin: true, PreviewAssetIDs: []string{}},
+	}
 	rows, err := s.DB.Query(r.Context(), `SELECT id,name FROM catalog.content_groups WHERE principal_id=$1 ORDER BY name,id`, user(r))
 	if groupError(w, err) {
 		return
@@ -115,12 +119,43 @@ func (s *Service) groups(w http.ResponseWriter, r *http.Request) {
 		if groupError(w, rows.Scan(&g.ID, &g.Name)) {
 			return
 		}
+		g.PreviewAssetIDs = []string{}
 		out = append(out, g)
 	}
 	if groupError(w, rows.Err()) {
 		return
 	}
+	rows.Close()
+	if r.URL.Query().Get("include") == "previews" {
+		for i := range out {
+			previews, err := s.groupPreviewAssetIDs(r.Context(), user(r), out[i].ID)
+			if err != nil {
+				platform.RespondError(w, err)
+				return
+			}
+			out[i].PreviewAssetIDs = previews
+		}
+	}
 	platform.JSON(w, 200, map[string]any{"groups": out})
+}
+
+// groupPreviewAssetIDs picks the newest authorized image Assets in a group.
+// Memberships follow groupCondition; non-images and hidden assets are skipped.
+func (s *Service) groupPreviewAssetIDs(ctx context.Context, principal, group string) ([]string, error) {
+	rows, err := s.DB.Query(ctx, `SELECT a.id FROM catalog.display_assets a WHERE `+displayed+` AND a.mime_type LIKE 'image/%' AND `+groupCondition(2)+` ORDER BY a.created_at DESC,a.id DESC LIMIT 9`, principal, []string{group})
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *Service) createGroup(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +166,7 @@ func (s *Service) createGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	g := Group{Name: name}
+	g := Group{Name: name, PreviewAssetIDs: []string{}}
 	if groupError(w, s.DB.QueryRow(r.Context(), `INSERT INTO catalog.content_groups(principal_id,name) VALUES($1,$2) RETURNING id`, user(r), name).Scan(&g.ID)) {
 		return
 	}
@@ -167,7 +202,7 @@ func (s *Service) changeGroup(w http.ResponseWriter, r *http.Request) {
 	if groupError(w, s.DB.QueryRow(r.Context(), `UPDATE catalog.content_groups SET name=$3 WHERE id=$1 AND principal_id=$2 RETURNING id`, id, user(r), name).Scan(&found)) {
 		return
 	}
-	platform.JSON(w, 200, Group{ID: found, Name: name})
+	platform.JSON(w, 200, Group{ID: found, Name: name, PreviewAssetIDs: []string{}})
 }
 
 func (s *Service) assetGroups(w http.ResponseWriter, r *http.Request) {

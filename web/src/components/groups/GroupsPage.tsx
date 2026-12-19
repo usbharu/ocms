@@ -3,11 +3,29 @@ import { Link } from 'react-router';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 
-export type Group = { group_id: string; name: string; builtin: boolean };
+export type Group = {
+  group_id: string;
+  name: string;
+  builtin: boolean;
+  preview_asset_ids?: string[];
+};
 export type GroupRequest = (
   path: string,
   init?: RequestInit,
 ) => Promise<unknown>;
+
+// Nine fixed cells keep the 3x3 contact-sheet shape for any image count.
+const coverSlots = [
+  'slot-1',
+  'slot-2',
+  'slot-3',
+  'slot-4',
+  'slot-5',
+  'slot-6',
+  'slot-7',
+  'slot-8',
+  'slot-9',
+] as const;
 
 export function GroupsPage({ request }: { request: GroupRequest }) {
   const api = useRef(request);
@@ -24,7 +42,7 @@ export function GroupsPage({ request }: { request: GroupRequest }) {
     let active = true;
     setLoading(true);
     void api
-      .current('/api/v1/groups')
+      .current('/api/v1/groups?include=previews')
       .then((result) => {
         if (active) setGroups((result as { groups: Group[] }).groups ?? []);
       })
@@ -60,6 +78,7 @@ export function GroupsPage({ request }: { request: GroupRequest }) {
     <section className="groups-page">
       <h1>グループ</h1>
       <form
+        className="group-create-form"
         onSubmit={(event) => {
           event.preventDefault();
           const submitted = name;
@@ -145,12 +164,22 @@ function GroupRow({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
   return (
-    <li>
-      <Link to={`/groups/${group.group_id}`}>{group.name}</Link>
-      {group.builtin && <span className="group-builtin">標準</span>}
+    <li className="group-card">
+      <Link
+        className="group-card-link"
+        to={`/groups/${group.group_id}`}
+        aria-label={group.name}
+      >
+        <GroupCover ids={group.preview_asset_ids ?? []} />
+        <span className="group-card-meta">
+          <span className="group-card-name">{group.name}</span>
+          {group.builtin && <span className="group-builtin">標準</span>}
+        </span>
+      </Link>
       {!group.builtin &&
         (editing ? (
           <form
+            className="group-card-form"
             onSubmit={(event) => {
               event.preventDefault();
               void onChange(name);
@@ -177,7 +206,7 @@ function GroupRow({
             </Button>
           </form>
         ) : (
-          <span>
+          <div className="group-card-actions">
             <Button
               variant="outline"
               disabled={busy}
@@ -188,8 +217,36 @@ function GroupRow({
             <Button variant="outline" disabled={busy} onClick={onDelete}>
               削除
             </Button>
-          </span>
+          </div>
         ))}
     </li>
+  );
+}
+
+function GroupCover({ ids }: { ids: string[] }) {
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const previews = ids.slice(0, 9);
+  return (
+    <span className="group-cover" aria-hidden="true">
+      {coverSlots.map((slot, index) => {
+        const assetId = previews[index];
+        return (
+          <span className="group-cover-cell" key={slot}>
+            {assetId && !failed.has(assetId) ? (
+              <img
+                src={`/api/v1/assets/${encodeURIComponent(assetId)}/preview`}
+                alt=""
+                width={160}
+                height={160}
+                loading="lazy"
+                onError={() =>
+                  setFailed((current) => new Set(current).add(assetId))
+                }
+              />
+            ) : null}
+          </span>
+        );
+      })}
+    </span>
   );
 }
