@@ -52,16 +52,16 @@ for name, upload in uploads.items():
     asset = wait(upload)
     assert 'wd14-manual-alice' in asset['tags'], 'manual tag lost'
     blob = asset['blob_id']
-    cached = json.loads(sql(f"SELECT array_to_json(tags) FROM catalog.wd14_results WHERE blob_id='{blob}'"))
+    cached = json.loads(sql(f"SELECT array_to_json(tags) FROM catalog.tag_results WHERE blob_id='{blob}'"))
     assert cached, 'synthetic visual fixture should receive general tags'
-    characters = json.loads(sql(f"SELECT array_to_json(characters) FROM catalog.wd14_character_results WHERE blob_id='{blob}'"))
+    characters = json.loads(sql(f"SELECT array_to_json(characters) FROM catalog.character_results WHERE blob_id='{blob}'"))
     assert all(' ' not in tag for tag in cached), 'inferred tags contain spaces'
     assert all(' ' not in character for character in characters), 'inferred characters contain spaces'
     assert 'wd14-manual-character-alice' in asset['characters'], 'manual character lost'
     assert set(characters).issubset(asset['characters']), 'inferred characters missing'
-    assert sql(f"SELECT wd14_characters_tagged::text FROM catalog.assets WHERE id='{upload['asset_id']}'") == 'true'
+    assert sql(f"SELECT characters_tagged::text FROM catalog.assets WHERE id='{upload['asset_id']}'") == 'true'
     assert set(cached).issubset(asset['tags']), 'inferred tags missing from asset'
-    assert sql(f"SELECT bool_and(wd14_tagged)::text FROM catalog.assets WHERE id='{upload['asset_id']}'") == 'true'
+    assert sql(f"SELECT bool_and(tagged)::text FROM catalog.assets WHERE id='{upload['asset_id']}'") == 'true'
     bob.call('GET', f"/api/v1/assets/{upload['asset_id']}", expected=404)
     term = cached[0]
     hits = alice.call('POST', '/api/v1/search', {'query': term, 'mode': 'keyword', 'limit': 200})[2]['assets']
@@ -96,7 +96,7 @@ else:
     raise AssertionError('cached tags not applied to duplicate')
 assert 'wd14-manual-alice' not in copied['tags'] and 'wd14-edited-alice' not in copied['tags']
 assert copied['blob_id'] == asset['blob_id']
-assert copied['characters'] == json.loads(sql(f"SELECT array_to_json(characters) FROM catalog.wd14_character_results WHERE blob_id='{asset['blob_id']}'"))
+assert copied['characters'] == json.loads(sql(f"SELECT array_to_json(characters) FROM catalog.character_results WHERE blob_id='{asset['blob_id']}'"))
 assert sql(f"SELECT count(*) FROM media.processing_jobs WHERE source_blob_id='{asset['blob_id']}' AND job_type='tags.generate'") == '1'
 assert alice.asset(source)['tags'] == ['wd14-edited-alice']
 assert alice.asset(source)['characters'] == []
@@ -112,7 +112,7 @@ bob.call('PATCH', f"/api/v1/assets/{capped['asset_id']}", {'tags': manual})
 bob.put(capped, capped_body)
 deadline = time.monotonic() + 120
 while time.monotonic() < deadline:
-    if sql(f"SELECT wd14_tagged::text FROM catalog.assets WHERE id='{capped['asset_id']}'") == 'true':
+    if sql(f"SELECT tagged::text FROM catalog.assets WHERE id='{capped['asset_id']}'") == 'true':
         break
     time.sleep(2)
 else:

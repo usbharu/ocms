@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify character counts, graph co-occurrence, exact filtering and ACL using synthetic rows."""
+import itertools
 import uuid
 import json
 import subprocess
@@ -13,6 +14,10 @@ bid = str(uuid.UUID(bob.me['principal_id']))
 prefix = 'character-browser-' + uuid.uuid4().hex
 ids = [str(uuid.uuid4()) for _ in range(8)]
 blob, job, lease = [str(uuid.uuid4()) for _ in range(3)]
+state_revision = itertools.count(1)
+
+def apply_ready():
+    internal('/internal/blobs/' + blob + '/processing-state', {'revision': next(state_revision), 'status': 'ready'})
 
 def internal(path, body, expected=204, job_lease=None):
     # Service credentials stay inside the container and never enter command output.
@@ -113,7 +118,7 @@ try:
                   'model_id': 'cella110n/cl_tagger_v2',
                   'model_revision': 'b57909b8e9c63f71e208a26473e7aabdf45ed6b6'}
     internal('/internal/blobs/' + blob + '/tags', prediction, expected=403, job_lease=str(uuid.uuid4()))
-    assert sql(f"SELECT count(*) FROM catalog.wd14_character_results WHERE blob_id='{blob}'") == '0'
+    assert sql(f"SELECT count(*) FROM catalog.character_results WHERE blob_id='{blob}'") == '0'
     internal('/internal/blobs/' + blob + '/tags', prediction)
     assert set(alice.call('GET', '/api/v1/assets/' + ids[5])[2]['characters']) == {'manual-character','user-only-character','auto-character'}
     assert set(bob.call('GET', '/api/v1/assets/' + ids[6])[2]['characters']) == set(full)
@@ -123,7 +128,7 @@ try:
     assert alice.call('GET', '/api/v1/assets/' + ids[5])[2]['characters'] == []
     sql(f"""INSERT INTO catalog.assets(id,owner_id,filename,mime_type) VALUES ('{ids[7]}','{bid}','{prefix}-duplicate','image/png');
       INSERT INTO catalog.asset_originals(asset_id,blob_id) VALUES ('{ids[7]}','{blob}');""")
-    internal('/internal/blobs/' + blob + '/state', {'status': 'ready'})
+    apply_ready()
     duplicate_characters = json.loads(sql(f"SELECT array_to_json(array_agg(name ORDER BY name)) FROM catalog.asset_characters WHERE asset_id='{ids[7]}'"))
     assert set(duplicate_characters) == set(prediction['characters'])
     assert set(prediction['characters']).issubset(set(bob.call('GET', '/api/v1/assets/' + ids[7])[2]['characters']))
@@ -131,14 +136,14 @@ try:
     visible = set(bob.call('GET', '/api/v1/assets/' + ids[6])[2]['characters'])
     assert set(full).issubset(visible)
     assert set(prediction['characters']).issubset(set(duplicate_characters))
-    assert sql(f"SELECT count(*) FROM catalog.wd14_character_results WHERE blob_id='{blob}'") == '1'
+    assert sql(f"SELECT count(*) FROM catalog.character_results WHERE blob_id='{blob}'") == '1'
     # Manual edits and inference serialize on the Asset row, including the cap.
     with ThreadPoolExecutor(max_workers=2) as pool:
         for _ in range(4):
             alice.call('PATCH', '/api/v1/assets/' + ids[5], {'characters': []})
-            sql(f"UPDATE catalog.assets SET wd14_characters_tagged=false WHERE id='{ids[5]}';")
+            sql(f"UPDATE catalog.assets SET characters_tagged=false WHERE id='{ids[5]}';")
             edit = pool.submit(alice.call, 'PATCH', '/api/v1/assets/' + ids[5], {'characters': full})
-            apply = pool.submit(internal, '/internal/blobs/' + blob + '/state', {'status': 'ready'})
+            apply = pool.submit(apply_ready)
             edit.result()
             apply.result()
             assert set(alice.call('GET', '/api/v1/assets/' + ids[5])[2]['characters']) == set(full)
@@ -146,4 +151,4 @@ try:
 
 finally:
     quoted_ids = ','.join("'" + value + "'" for value in ids)
-    sql(f"DELETE FROM media.processing_jobs WHERE id='{job}'; DELETE FROM catalog.wd14_results WHERE blob_id='{blob}'; DELETE FROM catalog.wd14_character_results WHERE blob_id='{blob}'; DELETE FROM catalog.asset_originals WHERE asset_id IN ({quoted_ids}); DELETE FROM catalog.grants WHERE asset_id IN ({quoted_ids}); DELETE FROM catalog.assets WHERE id IN ({quoted_ids});")
+    sql(f"DELETE FROM media.processing_jobs WHERE id='{job}'; DELETE FROM catalog.tag_results WHERE blob_id='{blob}'; DELETE FROM catalog.character_results WHERE blob_id='{blob}'; DELETE FROM catalog.asset_originals WHERE asset_id IN ({quoted_ids}); DELETE FROM catalog.grants WHERE asset_id IN ({quoted_ids}); DELETE FROM catalog.assets WHERE id IN ({quoted_ids});")

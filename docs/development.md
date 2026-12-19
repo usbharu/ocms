@@ -415,7 +415,7 @@ OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?
 
 004まで適用済みのDBは「DBマイグレーションと更新」の手順で引き継ぎます。履歴がなければ `baseline 4` を一度だけ実行し、以後は `up` で未適用分を反映します。005は解析済みの画像・動画・PDFへタグ付けJobを追加するため、保存済みファイルも順次処理します。既存の失敗Jobは詳細画面から再試行してください。
 
-キャラクターはタグとは別の `catalog.asset_characters` テーブルに保存し、推論結果も `catalog.wd14_character_results` に分離します。詳細パネルから追加・削除でき、上限はタグとは独立して512件、1件256バイトです。ヘッダーの「キャラクター」で名前検索・一覧・ワードクラウド・共起グラフを表示し、選択するとそのキャラクターが付いたファイルへ移動します。件数と共起は閲覧可能なAssetだけから集計します。通常のキーワード検索でもキャラクター名が一致するAssetを取得できます。
+キャラクターはタグとは別の `catalog.asset_characters` テーブルに保存し、推論結果も `catalog.character_results` に分離します。詳細パネルから追加・削除でき、上限はタグとは独立して512件、1件256バイトです。ヘッダーの「キャラクター」で名前検索・一覧・ワードクラウド・共起グラフを表示し、選択するとそのキャラクターが付いたファイルへ移動します。件数と共起は閲覧可能なAssetだけから集計します。通常のキーワード検索でもキャラクター名が一致するAssetを取得できます。
 
 検索条件の「キャラクター属性」では「あり」「なし」で、キャラクターを1件以上持つAssetと持たないAssetを絞り込めます。APIでは `has_character=true`・`has_character=false`（POST検索は真偽値配列）を使い、省略で両方、空で0件です。一覧・検索・完全一致・類似・関連コンテンツ・おすすめに適用されます。SPAのURLでは既定を省略し、両方オフを `has_character=none` で表します。
 
@@ -477,7 +477,7 @@ OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?
 
 マイグレーション016は、同じ所有者の同一Blobを指す既存Assetを新しいAssetへ統合します。旧ファイル名は `catalog.asset_aliases` に保存し、タグ・キャラクター・お気に入り・グループ・共有ACL・シリーズ所属・アップロードセッションを残すAssetへ移します。別所有者のAssetは統合しません。以後の完了処理も同じ所有者の既存Assetへ統合し、読み取り時のBlob横断重複排除は行いません。移行前の画面URLのうち統合されたAssetを指すものは404になります。
 
-マイグレーション017は、既存Assetのタグ・キャラクターと、`catalog.wd14_results`・`catalog.wd14_character_results`の推論結果に残る空白を`_`へ置換します。正規化後に同名となる要素は先に現れたものを残し、空のタグは削除します。完了済みJobの再実行や再推論は行いません。更新後は新しいRuntime・Worker・Catalogを同じコードへそろえてください。
+マイグレーション017は、既存Assetのタグ・キャラクターと、`catalog.tag_results`・`catalog.character_results`の推論結果に残る空白を`_`へ置換します。正規化後に同名となる要素は先に現れたものを残し、空のタグは削除します。完了済みJobの再実行や再推論は行いません。更新後は新しいRuntime・Worker・Catalogを同じコードへそろえてください。
 
 マイグレーション018は、キャラクター代表画像の `catalog.character_icons` と、代表画像の顔クロップを生成する `character.icon` Job種別を追加します。既存画像の一括顔クロップや選定は行わず、キャラクター一覧の初回表示で代表画像を選定し、その画像の初回プレビューで顔クロップを生成します。Runtime・Worker・Catalog・Transferを同じコードへ更新してください。選定・ACLフォールバックの検証は `python3 scripts/characters-integration.py`、マイグレーションの検証は `python3 scripts/migration-integration.py` です。
 

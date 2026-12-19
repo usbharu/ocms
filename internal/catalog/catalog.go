@@ -56,7 +56,6 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("GET /internal/events", s.events)
 	m.HandleFunc("POST /internal/events/{id}/ack", s.ackEvent)
 	m.HandleFunc("GET /internal/blobs/{id}/info", s.blobInfo)
-	m.HandleFunc("POST /internal/blobs/{id}/state", s.blobState)
 	m.HandleFunc("POST /internal/blobs/{id}/processing-state", s.updateBlobProcessingState)
 	m.HandleFunc("POST /internal/blobs/{id}/tags", s.blobTags)
 	m.HandleFunc("POST /internal/authorize-blobs", s.authorizeBlobs)

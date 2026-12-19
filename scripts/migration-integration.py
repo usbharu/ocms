@@ -213,32 +213,22 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         assert sql('SELECT version FROM public.schema_migrations') == str(latest)
         check('first-migration rollback recovers with the upstream nil version (-1)')
 
-        # Migrations 016 and 017 are seeded and applied one at a time.
-        reset()
-        merge = migrations / '016_merge_duplicate_assets.up.sql'
-        normalize = migrations / '017_normalize_tags.up.sql'
-        stash016 = temp / '016-stash'
-        stash017 = temp / '017-stash'
-        stash018 = temp / '018-stash'
-        stash019 = temp / '019-stash'
-        stash020 = temp / '020-stash'
-        stash021 = temp / '021-stash'
-        stash016.mkdir()
-        stash017.mkdir()
-        stash018.mkdir()
-        stash019.mkdir()
-        stash020.mkdir()
-        stash021.mkdir()
-        shutil.move(str(merge), stash016 / merge.name)
-        shutil.move(str(normalize), stash017 / normalize.name)
-        icons = migrations / '018_character_icons.up.sql'
-        roles = migrations / '019_role_passwords.up.sql'
-        gc = migrations / '020_gc_and_purge.up.sql'
-        merge_lock = migrations / '021_merge_asset_lock_order.up.sql'
-        shutil.move(str(icons), stash018 / icons.name)
-        shutil.move(str(roles), stash019 / roles.name)
-        shutil.move(str(gc), stash020 / gc.name)
-        shutil.move(str(merge_lock), stash021 / merge_lock.name)
+        # Migrations after 015 are restored in order so each upgrade path is exercised.
+        deferred = temp / 'deferred'
+        deferred.mkdir()
+        for migration in sorted(migrations.glob('*.up.sql')):
+            if int(migration.name.split('_')[0]) >= 16:
+                shutil.move(str(migration), deferred / migration.name)
+
+        def restore(number):
+            restored = []
+            for migration in deferred.glob(f'{number:03d}_*.up.sql'):
+                target = migrations / migration.name
+                shutil.move(str(migration), target)
+                restored.append(target)
+            assert restored, f'missing migration {number}'
+            return restored
+
         run('up')
         p1, p2 = ('11111111-1111-4111-8111-111111111111',
                   '22222222-2222-4222-8222-222222222222')
@@ -289,7 +279,7 @@ INSERT INTO catalog.series_members(series_id,asset_id,position,composite) VALUES
             'group': f"AND EXISTS(SELECT 1 FROM catalog.asset_groups g WHERE g.principal_id='{p1}' AND g.asset_id=a.id)",
         }.items()}
         before_p2 = visible(p2)
-        shutil.move(str(stash016 / merge.name), merge)
+        merge, = restore(16)
         run('up')
         after = {name: visible(p1, extra) for name, extra in {
             'all': '', 'tag-one': "AND 'one'=ANY(a.tags)", 'tag-two': "AND 'two'=ANY(a.tags)",
@@ -328,7 +318,7 @@ INSERT INTO catalog.wd14_results(blob_id,tags,model_id,model_revision) VALUES
 INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_revision) VALUES
  ('{b3}',ARRAY['long hair','long_hair','solo'],'test','test');
 """)
-        shutil.move(str(stash017 / normalize.name), normalize)
+        normalize, = restore(17)
         run('up')
         assert sql(f"SELECT tags::text FROM catalog.assets WHERE id='{a5}'") == '{long_hair,solo,blue_eyes}'
         assert sql(f"SELECT string_agg(name,',' ORDER BY position) FROM catalog.asset_characters WHERE asset_id='{a5}'") == 'long_hair,solo,blue_eyes'
@@ -338,27 +328,33 @@ INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_rev
         assert sql(f"SELECT wd14_tagged::text||':'||wd14_characters_tagged::text FROM catalog.assets WHERE id='{a5}'") == 'true:true'
         check('017 normalizes tags, characters and cached inference without reprocessing')
 
-        shutil.move(str(stash018 / icons.name), icons)
+        icons, = restore(18)
         run('up')
         assert sql("SELECT to_regclass('catalog.character_icons') IS NOT NULL") == 't'
         assert sql("SELECT count(*) FROM catalog.character_icons") == '0'
         sql("INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type) VALUES(gen_random_uuid(),gen_random_uuid(),'character.icon')")
         check('018 adds shared character icons and the on-demand face job type')
 
-        shutil.move(str(stash019 / roles.name), roles)
+        roles, = restore(19)
         run('up')
         assert sql("SELECT count(DISTINCT rolpassword) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app')") == '4'
         check('019 separates role passwords and removes non-DML table privileges')
 
-        shutil.move(str(stash020 / gc.name), gc)
+        gc, = restore(20)
         run('up')
         assert sql("SELECT to_regclass('storage.blobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='storage' AND table_name='blobs' AND column_name='deleting_at')") == 't'
         check('020 adds blob collection state and purge indexes')
 
-        shutil.move(str(stash021 / merge_lock.name), merge_lock)
+        merge_lock, = restore(21)
         run('up')
         assert sql("SELECT prosrc LIKE '%keep_id < duplicate_id%' FROM pg_proc WHERE proname='merge_asset'") == 't'
         check('021 orders merge_asset row locks deterministically')
+
+        rename_cleanup, = restore(22)
+        run('up')
+        assert sql("SELECT to_regclass('catalog.tag_results') IS NOT NULL AND to_regclass('catalog.character_results') IS NOT NULL AND to_regclass('catalog.rating_results') IS NOT NULL AND to_regclass('catalog.wd14_results') IS NULL") == 't'
+        assert sql("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='catalog' AND table_name='assets' AND column_name='tagged') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='storage' AND table_name='upload_objects' AND column_name='source_blob_id') = false") == 't'
+        check('022 renames inference tables and removes unused upload_objects column')
 
         # Use the real Compose dependency graph on a separate empty database.
         # No port mappings or existing development containers are involved.

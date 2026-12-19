@@ -77,9 +77,9 @@ func (s *Service) purgeBlobs(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, query := range []string{
 		`DELETE FROM catalog.asset_originals o WHERE o.blob_id=ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM catalog.assets a WHERE a.id=o.asset_id AND a.deleted_at IS NULL)`,
-		`DELETE FROM catalog.wd14_results WHERE blob_id=ANY($1::uuid[])`,
-		`DELETE FROM catalog.wd14_character_results WHERE blob_id=ANY($1::uuid[])`,
-		`DELETE FROM catalog.wd14_rating_results WHERE blob_id=ANY($1::uuid[])`,
+		`DELETE FROM catalog.tag_results WHERE blob_id=ANY($1::uuid[])`,
+		`DELETE FROM catalog.character_results WHERE blob_id=ANY($1::uuid[])`,
+		`DELETE FROM catalog.rating_results WHERE blob_id=ANY($1::uuid[])`,
 		`DELETE FROM catalog.blob_processing_states WHERE blob_id=ANY($1::uuid[])`,
 		`DELETE FROM catalog.outbox_events WHERE blob_id=ANY($1::uuid[])`,
 	} {

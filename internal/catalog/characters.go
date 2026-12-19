@@ -10,13 +10,13 @@ import (
 // Lock each Asset while appending predictions. Manual edits use the same Asset lock.
 // Mark independently from general tags, so retries never restore removed characters.
 const applyWD14Characters = `WITH applied AS (
- UPDATE catalog.assets a SET wd14_characters_tagged=true,updated_at=now()
- FROM catalog.asset_originals o JOIN catalog.wd14_character_results r ON r.blob_id=o.blob_id
- WHERE a.id=o.asset_id AND o.blob_id=$1 AND NOT a.wd14_characters_tagged AND a.deleted_at IS NULL AND a.id=ANY($2::uuid[])
+ UPDATE catalog.assets a SET characters_tagged=true,updated_at=now()
+ FROM catalog.asset_originals o JOIN catalog.character_results r ON r.blob_id=o.blob_id
+ WHERE a.id=o.asset_id AND o.blob_id=$1 AND NOT a.characters_tagged AND a.deleted_at IS NULL AND a.id=ANY($2::uuid[])
  RETURNING a.id
 ) INSERT INTO catalog.asset_characters(asset_id,name,position)
  SELECT a.id,c.name,coalesce((SELECT max(position) FROM catalog.asset_characters WHERE asset_id=a.id),0)+c.n
- FROM applied a CROSS JOIN catalog.wd14_character_results r
+ FROM applied a CROSS JOIN catalog.character_results r
  CROSS JOIN LATERAL (SELECT name,min(n)::int AS n FROM unnest(r.characters) WITH ORDINALITY AS c(name,n)
  WHERE NOT EXISTS(SELECT 1 FROM catalog.asset_characters x WHERE x.asset_id=a.id AND x.name=c.name)
  GROUP BY name ORDER BY min(n) LIMIT greatest(0,512-(SELECT count(*)::int FROM catalog.asset_characters WHERE asset_id=a.id))) c
