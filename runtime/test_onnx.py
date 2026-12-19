@@ -2,6 +2,7 @@
 import asyncio
 import os
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import numpy as np
@@ -117,6 +118,34 @@ class RuntimeAPITest(unittest.TestCase):
             server.faces(item, x_service_token='a' * 32)
             server.tag(item, x_service_token='a' * 32)
             self.assertEqual(release.call_count, 2)
+
+    def test_asgi_security_rejects_auth_and_oversized_body_before_parsing(self):
+        from fastapi import FastAPI, Request
+        from fastapi.testclient import TestClient
+        import server
+        test_app = FastAPI()
+
+        @test_app.post('/encode')
+        async def encode(request: Request):
+            await request.body()
+            return {'ok': True}
+
+        @test_app.get('/healthz')
+        def healthz():
+            return {'ok': True}
+
+        test_app.add_middleware(server.RuntimeSecurity)
+        with patch.dict(os.environ, {'INTERNAL_TOKEN': 'a' * 32, 'RUNTIME_MAX_BODY_BYTES': '16'}):
+            with TestClient(test_app) as client:
+                self.assertEqual(client.get('/healthz').status_code, 200)
+                self.assertEqual(client.post('/encode', content=b'{}').status_code, 401)
+                self.assertEqual(client.post('/encode', content=b'x' * 17,
+                                             headers={'X-Service-Token': 'a' * 32}).status_code, 413)
+                streamed = client.post('/encode', content=iter([b'1234567890', b'1234567890']),
+                                       headers={'X-Service-Token': 'a' * 32})
+                self.assertEqual(streamed.status_code, 413)
+                self.assertEqual(client.post('/encode', content=b'{}',
+                                             headers={'X-Service-Token': 'a' * 32}).status_code, 200)
 
     def test_authorization_rejects_every_inference_route_before_loading_models(self):
         import os

@@ -5,6 +5,7 @@ import base64
 import gc
 import ctypes
 import io
+import json
 import logging
 import os
 import secrets
@@ -53,10 +54,82 @@ def release_memory():
     ctypes.CDLL(None).malloc_trim(0)
 
 
-def authorize(token):
+def tokenValid(token):
     expected = os.environ.get('INTERNAL_TOKEN', '')
-    if len(expected) < 32 or not secrets.compare_digest(token or '', expected):
+    return len(expected) >= 32 and secrets.compare_digest(token or '', expected)
+
+
+def authorize(token):
+    if not tokenValid(token):
         raise HTTPException(401, 'AUTH_REQUIRED')
+
+
+def maxBodyBytes():
+    try:
+        value = int(os.environ.get('RUNTIME_MAX_BODY_BYTES', ''))
+    except ValueError:
+        value = 0
+    return value if value > 0 else 64 << 20
+
+
+class PayloadTooLarge(Exception):
+    pass
+
+
+class RuntimeSecurity:
+    """Reject unauthenticated or oversized inference bodies before JSON parsing."""
+
+    protected = {'/encode', '/transcribe', '/faces', '/tag'}
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') != 'http' or scope.get('path') not in self.protected:
+            return await self.app(scope, receive, send)
+        headers = {key.decode('latin-1').lower(): value.decode('latin-1')
+                   for key, value in scope.get('headers', [])}
+        if not tokenValid(headers.get('x-service-token')):
+            body = json.dumps({'detail': 'AUTH_REQUIRED'}).encode()
+            await send({'type': 'http.response.start', 'status': 401,
+                        'headers': [(b'content-type', b'application/json'),
+                                    (b'content-length', str(len(body)).encode())]})
+            await send({'type': 'http.response.body', 'body': body})
+            return
+        limit = maxBodyBytes()
+        length = headers.get('content-length')
+        if length is not None:
+            try:
+                declared = int(length)
+            except ValueError:
+                declared = -1
+            if declared > limit:
+                return await self.reject(scope, receive, send, 413, 'PAYLOAD_TOO_LARGE')
+        received = 0
+
+        async def limitedReceive():
+            nonlocal received
+            message = await receive()
+            if message.get('type') == 'http.request':
+                received += len(message.get('body', b''))
+                if received > limit:
+                    raise PayloadTooLarge()
+            return message
+
+        try:
+            return await self.app(scope, limitedReceive, send)
+        except PayloadTooLarge:
+            return await self.reject(scope, receive, send, 413, 'PAYLOAD_TOO_LARGE')
+
+    async def reject(self, scope, receive, send, status, code):
+        body = json.dumps({'error': code}).encode()
+        await send({'type': 'http.response.start', 'status': status,
+                    'headers': [(b'content-type', b'application/json'),
+                                (b'content-length', str(len(body)).encode())]})
+        await send({'type': 'http.response.body', 'body': body})
+
+
+app.add_middleware(RuntimeSecurity)
 
 
 class Input(BaseModel):
