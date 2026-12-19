@@ -118,3 +118,49 @@ func (s *Service) maintenance(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(204)
 }
+
+func (s *Service) assetsBatch(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	var in struct {
+		AssetIDs []string `json:"asset_ids"`
+	}
+	if !platform.DecodeLimit(w, r, &in, 256<<10) {
+		return
+	}
+	if len(in.AssetIDs) > 1000 {
+		platform.Error(w, 400, "INVALID_REQUEST")
+		return
+	}
+	for _, id := range in.AssetIDs {
+		if !validID(id) {
+			platform.Error(w, 400, "INVALID_REQUEST")
+			return
+		}
+	}
+	if len(in.AssetIDs) == 0 {
+		platform.JSON(w, 200, map[string]any{"assets": []Asset{}})
+		return
+	}
+	rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+allowed+` AND a.id=ANY($2::uuid[]) ORDER BY a.id`, user(r), in.AssetIDs)
+	if err != nil {
+		platform.RespondError(w, err)
+		return
+	}
+	defer rows.Close()
+	assets := []Asset{}
+	for rows.Next() {
+		a, e := scanAsset(rows)
+		if e != nil {
+			platform.RespondError(w, e)
+			return
+		}
+		assets = append(assets, a)
+	}
+	if rows.Err() != nil {
+		platform.RespondError(w, rows.Err())
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"assets": assets})
+}

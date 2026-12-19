@@ -56,7 +56,11 @@ func Error(w http.ResponseWriter, status int, code string) {
 	JSON(w, status, map[string]string{"error": code})
 }
 func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return DecodeLimit(w, r, v, 64<<10)
+}
+
+func DecodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil {

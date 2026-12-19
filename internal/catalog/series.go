@@ -316,7 +316,7 @@ func (s *Service) seriesCandidates(w http.ResponseWriter, r *http.Request) {
 		BlobIDs   []string           `json:"blob_ids"`
 		GroupID   contracts.GroupIDs `json:"group_id"`
 	}
-	if !platform.Decode(w, r, &in) {
+	if !platform.DecodeLimit(w, r, &in, 256<<10) {
 		return
 	}
 	if in.Kind != "collection" && in.Kind != "composite" {
@@ -344,17 +344,25 @@ func (s *Service) seriesCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Reject inaccessible seeds before they can influence suggestions.
+	uniqueSeeds := map[string]bool{}
 	for _, id := range in.MemberIDs {
-		a, e := s.readable(r.Context(), id, user(r))
-		if assetError(w, e) {
+		uniqueSeeds[id] = true
+	}
+	if len(uniqueSeeds) > 0 {
+		var readable, owned int
+		if err := s.DB.QueryRow(r.Context(), `SELECT count(DISTINCT a.id) FROM catalog.assets a WHERE a.id=ANY($2::uuid[]) AND `+allowed, user(r), in.MemberIDs).Scan(&readable); err != nil {
+			platform.RespondError(w, err)
 			return
 		}
-		var own bool
-		if e = s.DB.QueryRow(r.Context(), `SELECT owner_id=$1 FROM catalog.assets WHERE id=$2`, user(r), a.ID).Scan(&own); e != nil {
-			platform.RespondError(w, e)
+		if readable != len(uniqueSeeds) {
+			platform.Error(w, 404, "NOT_FOUND")
 			return
 		}
-		if !own {
+		if err := s.DB.QueryRow(r.Context(), `SELECT count(DISTINCT id) FROM catalog.assets WHERE id=ANY($2::uuid[]) AND owner_id=$1`, user(r), in.MemberIDs).Scan(&owned); err != nil {
+			platform.RespondError(w, err)
+			return
+		}
+		if owned != len(uniqueSeeds) {
 			platform.Error(w, 400, "INVALID_SERIES_MEMBER")
 			return
 		}

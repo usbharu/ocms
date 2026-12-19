@@ -225,12 +225,15 @@ func (s *Service) recommendationHashes(r *http.Request, a catalog.Asset) (map[st
 	out := map[string]candidate{}
 	if a.SeriesKind != "" {
 		state := "pending"
+		members, err := s.fetchAssets(r.Context(), r.Header.Get("X-Principal"), a.MemberIDs)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(members) != len(uniqueIDs(a.MemberIDs)) {
+			return nil, "", &platform.HTTPError{Status: 404}
+		}
 		for _, id := range a.MemberIDs {
-			var member catalog.Asset
-			if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", id), r.Header.Get("X-Principal"), nil, &member); err != nil {
-				return nil, "", err
-			}
-			matches, next, err := s.recommendationHashes(r, member)
+			matches, next, err := s.recommendationHashes(r, members[id])
 			if err != nil {
 				return nil, "", err
 			}

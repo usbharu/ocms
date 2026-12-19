@@ -101,23 +101,28 @@ func (s *Service) seriesSuggestions(w http.ResponseWriter, r *http.Request) {
 	var candidates struct {
 		Assets []catalog.Asset `json:"assets"`
 	}
+	requested := append(append([]string{}, in.MemberIDs...), func() []string {
+		if in.SourceID != "" {
+			return []string{in.SourceID}
+		}
+		return nil
+	}()...)
+	fetched, err := s.fetchAssets(r.Context(), principal, requested)
+	if err != nil {
+		platform.RespondError(w, err)
+		return
+	}
+	if len(fetched) != len(uniqueIDs(requested)) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	seeds := []catalog.Asset{}
 	for _, id := range in.MemberIDs {
-		var a catalog.Asset
-		if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", id), principal, nil, &a); err != nil {
-			platform.RespondError(w, err)
-			return
-		}
-		seeds = append(seeds, a)
+		seeds = append(seeds, fetched[id])
 	}
 	hashes := map[string]candidate{}
 	if in.SourceID != "" {
-		var source catalog.Asset
-		if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", in.SourceID), principal, nil, &source); err != nil {
-			platform.RespondError(w, err)
-			return
-		}
-		var err error
+		source := fetched[in.SourceID]
 		hashes, _, err = s.recommendationHashes(r, source)
 		if err != nil {
 			platform.RespondError(w, err)
