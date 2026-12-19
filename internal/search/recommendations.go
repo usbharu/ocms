@@ -176,9 +176,12 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 	freq := frequencies(dataset.Assets)
 	metadataAssets := make([]catalog.Asset, 0, len(dataset.Assets))
 	for _, a := range dataset.Assets {
+		if !contracts.MatchesRating(a.Rating, ratings) {
+			continue
+		}
 		metadataAssets = append(metadataAssets, catalog.Asset{ID: a.ID, BlobID: a.BlobID, Tags: a.Tags, Characters: a.Characters})
 	}
-	// Rank the metadata pool before applying the existing candidate limit.
+	// Rank the rating-filtered metadata pool before applying the existing candidate limit.
 	metadataRanked := rankMetadataCandidates(source, metadataAssets, freq)
 	metadataIDs := make([]string, 0, len(metadataRanked))
 	for _, a := range metadataRanked {

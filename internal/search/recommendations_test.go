@@ -181,3 +181,57 @@ func TestRareMetadataRanksAhead(t *testing.T) {
 		}
 	}
 }
+
+func TestRecommendationRatingFilterPrecedesCandidateLimit(t *testing.T) {
+	t.Setenv("INTERNAL_TOKEN", strings.Repeat("t", 32))
+	const sourceID = "00000000-0000-4000-8000-000000000001"
+	assets := make([]contracts.RecommendationInput, 0, 1002)
+	for i := 0; i < 1001; i++ {
+		assets = append(assets, contracts.RecommendationInput{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i+2), Tags: []string{"tag"}, Rating: "explicit"})
+	}
+	generalID := "00000000-0000-4000-8000-000000001005"
+	assets = append(assets, contracts.RecommendationInput{ID: generalID, Tags: []string{"tag"}, Rating: "general"})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/assets/"+sourceID:
+			_ = json.NewEncoder(w).Encode(catalog.Asset{ID: sourceID, MIME: "text/plain", Tags: []string{"tag"}})
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "recommendation-dataset"):
+			_ = json.NewEncoder(w).Encode(contracts.RecommendationDataset{Fingerprint: "fingerprint", Assets: assets})
+		case r.Method == "POST" && r.URL.Path == "/internal/authorize-blobs":
+			var in struct {
+				AssetIDs []string `json:"asset_ids"`
+				BlobIDs  []string `json:"blob_ids"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+				return
+			}
+			out := []catalog.Asset{}
+			for _, id := range in.AssetIDs {
+				out = append(out, catalog.Asset{ID: id, Tags: []string{"tag"}, Rating: map[string]string{generalID: "general"}[id]})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"assets": out})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	req := httptest.NewRequest("GET", "/api/v1/assets/"+sourceID+"/recommendations?ratings=general", nil)
+	req.Header.Set("X-Service-Token", strings.Repeat("t", 32))
+	req.Header.Set("X-Principal", "reader")
+	w := httptest.NewRecorder()
+	(&Service{Catalog: server.URL}).Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Assets []recommendation `json:"assets"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Assets) != 1 || out.Assets[0].ID != generalID {
+		t.Fatalf("rating filter lost candidate after limit: %+v", out.Assets)
+	}
+}
