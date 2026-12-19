@@ -315,6 +315,10 @@ func (s *Service) respond(w http.ResponseWriter, r *http.Request, in query, cand
 	platform.JSON(w, 200, map[string]any{"mode": in.Mode, "assets": out})
 }
 func (s *Service) similar(w http.ResponseWriter, r *http.Request) {
+	if !platform.ValidID(r.PathValue("id")) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	ratings, err := contracts.ParseRatings(r.URL.Query())
 	if err != nil {
 		platform.Error(w, 400, "INVALID_RATING")
@@ -343,13 +347,13 @@ func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID str
 		platform.Error(w, 400, "ASSET_REQUIRED")
 		return
 	}
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(assetID), r.Header.Get("X-Principal"), nil, &a); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", assetID), r.Header.Get("X-Principal"), nil, &a); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
 	if a.CompositeID != "" {
 		var parent catalog.Asset
-		if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(a.CompositeID), r.Header.Get("X-Principal"), nil, &parent); err != nil {
+		if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", a.CompositeID), r.Header.Get("X-Principal"), nil, &parent); err != nil {
 			platform.RespondError(w, err)
 			return
 		}
@@ -459,7 +463,12 @@ func vectorString(vector []float64) (string, error) {
 	return string(data), err
 }
 func (s *Service) authorizeJob(w http.ResponseWriter, r *http.Request, blob string) bool {
-	err := platform.Call(r.Context(), "POST", s.Media+"/internal/jobs/"+r.Header.Get("X-Job-ID")+"/authorize", "", map[string]string{"blob_id": blob, "lease_token": r.Header.Get("X-Job-Lease")}, nil)
+	jobID := r.Header.Get("X-Job-ID")
+	if !platform.ValidID(blob) || !platform.ValidID(jobID) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return false
+	}
+	err := platform.Call(r.Context(), "POST", platform.URLPath(s.Media, "internal", "jobs", jobID, "authorize"), "", map[string]string{"blob_id": blob, "lease_token": r.Header.Get("X-Job-Lease")}, nil)
 	if err != nil {
 		platform.Error(w, 403, "JOB_FORBIDDEN")
 		return false
@@ -467,10 +476,15 @@ func (s *Service) authorizeJob(w http.ResponseWriter, r *http.Request, blob stri
 	return true
 }
 func (s *Service) passages(w http.ResponseWriter, r *http.Request) {
-	if !s.authorizeJob(w, r, r.PathValue("id")) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT kind,ordinal,page_number,start_ms,end_ms,content FROM search.passages WHERE blob_id::text=$1 ORDER BY kind,ordinal`, r.PathValue("id"))
+	if !s.authorizeJob(w, r, id) {
+		return
+	}
+	rows, err := s.DB.Query(r.Context(), `SELECT kind,ordinal,page_number,start_ms,end_ms,content FROM search.passages WHERE blob_id=$1 ORDER BY kind,ordinal`, id)
 	if err != nil {
 		platform.RespondError(w, err)
 		return

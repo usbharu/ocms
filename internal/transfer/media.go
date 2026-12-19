@@ -17,8 +17,17 @@ func stringID(b []byte) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 func (s *Service) authorizeJob(w http.ResponseWriter, r *http.Request) bool {
-	in := map[string]string{"blob_id": r.PathValue("id"), "lease_token": r.Header.Get("X-Job-Lease"), "rendition_blob_id": r.URL.Query().Get("rendition")}
-	if err := platform.Call(r.Context(), "POST", os.Getenv("MEDIA_URL")+"/internal/jobs/"+r.Header.Get("X-Job-ID")+"/authorize", "", in, nil); err != nil {
+	id, jobID := r.PathValue("id"), r.Header.Get("X-Job-ID")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return false
+	}
+	if !platform.ValidID(jobID) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return false
+	}
+	in := map[string]string{"blob_id": id, "lease_token": r.Header.Get("X-Job-Lease"), "rendition_blob_id": r.URL.Query().Get("rendition")}
+	if err := platform.Call(r.Context(), "POST", platform.URLPath(os.Getenv("MEDIA_URL"), "internal", "jobs", jobID, "authorize"), "", in, nil); err != nil {
 		platform.Error(w, 403, "JOB_FORBIDDEN")
 		return false
 	}
@@ -63,12 +72,17 @@ func (s *Service) derivative(w http.ResponseWriter, r *http.Request) {
 func (s *Service) rendition(w http.ResponseWriter, r *http.Request) { s.derivedContent(w, r, false) }
 func (s *Service) preview(w http.ResponseWriter, r *http.Request)   { s.derivedContent(w, r, true) }
 func (s *Service) derivedContent(w http.ResponseWriter, r *http.Request, preview bool) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	user := r.Header.Get("X-Principal")
 	var list struct {
 		Asset      catalog.Asset         `json:"asset"`
 		Renditions []contracts.Rendition `json:"renditions"`
 	}
-	if err := platform.Call(r.Context(), "GET", os.Getenv("MEDIA_URL")+"/internal/assets/"+r.PathValue("id")+"/renditions", user, nil, &list); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(os.Getenv("MEDIA_URL"), "internal", "assets", id, "renditions"), user, nil, &list); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -143,7 +157,10 @@ func selectPreview(renditions []contracts.Rendition, page string, thumbnail, fac
 // Representative icons request their face crop lazily. The Media service owns
 // job deduplication; the preview always falls back to the ordinary thumbnail.
 func (s *Service) requestCharacterIcon(ctx context.Context, blob string) {
+	if !platform.ValidID(blob) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	_ = platform.Call(ctx, "POST", os.Getenv("MEDIA_URL")+"/internal/blobs/"+blob+"/character-icon", "", nil, nil)
+	_ = platform.Call(ctx, "POST", platform.URLPath(os.Getenv("MEDIA_URL"), "internal", "blobs", blob, "character-icon"), "", nil, nil)
 }

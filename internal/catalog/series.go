@@ -359,7 +359,7 @@ func (s *Service) seriesCandidates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+displayed+` AND a.owner_id=$1 AND (a.series_kind<>'' OR o.blob_id IS NOT NULL) AND a.id::text<>$5 AND a.series_kind<>'collection' AND NOT(a.id=ANY($2::uuid[]))
+	rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+displayed+` AND a.owner_id=$1 AND (a.series_kind<>'' OR o.blob_id IS NOT NULL) AND a.id<>(CASE WHEN $5='' THEN '00000000-0000-0000-0000-000000000000'::uuid ELSE $5::uuid END) AND a.series_kind<>'collection' AND NOT(a.id=ANY($2::uuid[]))
  AND ($3='collection' OR (a.mime_type LIKE 'image/%' AND a.series_kind=''))
  AND (cardinality($2::uuid[])=0 OR NOT EXISTS(
  SELECT principal_id,permission FROM catalog.grants WHERE asset_id=a.id EXCEPT SELECT principal_id,permission FROM catalog.grants WHERE asset_id=($2::uuid[])[1]) AND NOT EXISTS(

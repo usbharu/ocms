@@ -104,7 +104,7 @@ func TestRecommendationsAuthorizationAndFailures(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			req := httptest.NewRequest("GET", "/api/v1/assets/source/recommendations", nil)
+			req := httptest.NewRequest("GET", "/api/v1/assets/00000000-0000-4000-8000-000000000001/recommendations", nil)
 			req.Header.Set("X-Service-Token", strings.Repeat("t", 32))
 			req.Header.Set("X-Principal", "reader")
 			w := httptest.NewRecorder()

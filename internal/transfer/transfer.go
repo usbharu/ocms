@@ -76,9 +76,14 @@ func id() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 func (s *Service) upload(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var u catalog.Upload
 	principal := r.Header.Get("X-Principal")
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/uploads/"+r.PathValue("id"), principal, nil, &u); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "uploads", id), principal, nil, &u); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -98,7 +103,7 @@ func (s *Service) complete(w http.ResponseWriter, r *http.Request, u catalog.Upl
 	var result struct {
 		AssetID string `json:"asset_id"`
 	}
-	err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/uploads/"+u.ID+"/complete", r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result)
+	err := platform.Call(r.Context(), "POST", platform.URLPath(s.Catalog, "internal", "uploads", u.ID, "complete"), r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -157,9 +162,14 @@ func ParseRange(value string, size int64) (start, end int64, partial bool, err e
 	return start, end, true, nil
 }
 func (s *Service) download(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	principal := r.Header.Get("X-Principal")
 	var a catalog.Asset
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/internal/assets/"+r.PathValue("id")+"/authorize?action=read", principal, nil, &a); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "internal", "assets", id)+"/authorize?action=read", principal, nil, &a); err != nil {
 		platform.RespondError(w, err)
 		return
 	}

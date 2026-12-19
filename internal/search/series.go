@@ -2,7 +2,6 @@ package search
 
 import (
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -105,7 +104,7 @@ func (s *Service) seriesSuggestions(w http.ResponseWriter, r *http.Request) {
 	seeds := []catalog.Asset{}
 	for _, id := range in.MemberIDs {
 		var a catalog.Asset
-		if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(id), principal, nil, &a); err != nil {
+		if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", id), principal, nil, &a); err != nil {
 			platform.RespondError(w, err)
 			return
 		}
@@ -114,7 +113,7 @@ func (s *Service) seriesSuggestions(w http.ResponseWriter, r *http.Request) {
 	hashes := map[string]candidate{}
 	if in.SourceID != "" {
 		var source catalog.Asset
-		if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(in.SourceID), principal, nil, &source); err != nil {
+		if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", in.SourceID), principal, nil, &source); err != nil {
 			platform.RespondError(w, err)
 			return
 		}

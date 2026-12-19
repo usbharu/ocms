@@ -79,21 +79,7 @@ func (s *Service) Handler() http.Handler {
 	return platform.Internal(m)
 }
 func user(r *http.Request) string { return r.Header.Get("X-Principal") }
-func validID(v string) bool {
-	if len(v) != 36 {
-		return false
-	}
-	for i, c := range v {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if c != '-' {
-				return false
-			}
-		} else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+func validID(v string) bool       { return platform.ValidID(v) }
 func guard(w http.ResponseWriter, r *http.Request) bool {
 	if !validID(user(r)) {
 		platform.Error(w, 401, "AUTH_REQUIRED")

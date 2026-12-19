@@ -44,7 +44,12 @@ func (s *Service) blobTags(w http.ResponseWriter, r *http.Request) {
 	if in.Tags == nil {
 		in.Tags = []string{}
 	}
-	err := platform.Call(r.Context(), "POST", os.Getenv("MEDIA_URL")+"/internal/jobs/"+r.Header.Get("X-Job-ID")+"/authorize", "", map[string]string{"blob_id": r.PathValue("id"), "lease_token": r.Header.Get("X-Job-Lease")}, nil)
+	jobID := r.Header.Get("X-Job-ID")
+	if !validID(jobID) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return
+	}
+	err := platform.Call(r.Context(), "POST", platform.URLPath(os.Getenv("MEDIA_URL"), "internal", "jobs", jobID, "authorize"), "", map[string]string{"blob_id": r.PathValue("id"), "lease_token": r.Header.Get("X-Job-Lease")}, nil)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -160,14 +165,14 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
  ORDER BY v.name,` + characterIconOrder + `
 ), icons AS MATERIALIZED (
  SELECT v.name,v.id AS asset_id
- FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id::text=v.id
+ FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id=v.id
 )`
 		iconJoin = ` LEFT JOIN icons i USING(name) LEFT JOIN fallback f USING(name)`
 		iconField = `,'icon_asset_id',coalesce(i.asset_id,f.asset_id)`
 		iconAggOpen, iconAggClose = "json_strip_nulls(json_agg(", "))"
 	}
 	query := `WITH visible AS MATERIALIZED (
- SELECT DISTINCT a.id::text AS id,t.name,a.created_at` + visibleExtra + ` FROM catalog.display_assets a ` + source + `
+ SELECT DISTINCT a.id AS id,t.name,a.created_at` + visibleExtra + ` FROM catalog.display_assets a ` + source + `
  WHERE ` + displayed + ` AND ` + groupCondition(3) + ` AND btrim(t.name)<>''
  ), counts AS MATERIALIZED (
  SELECT name,count(*) AS asset_count,min(created_at) AS earliest_at,max(created_at) AS latest_at

@@ -84,8 +84,13 @@ func loadParts(ctx context.Context, conn *pgxpool.Conn, upload string) ([]upload
 }
 
 func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
+	uploadID := r.PathValue("id")
+	if !platform.ValidID(uploadID) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var u catalog.Upload
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/uploads/"+r.PathValue("id"), r.Header.Get("X-Principal"), nil, &u); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "uploads", uploadID), r.Header.Get("X-Principal"), nil, &u); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -138,7 +143,7 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 		var result struct {
 			AssetID string `json:"asset_id"`
 		}
-		if err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/uploads/"+u.ID+"/complete", r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result); err != nil {
+		if err := platform.Call(r.Context(), "POST", platform.URLPath(s.Catalog, "internal", "uploads", u.ID, "complete"), r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result); err != nil {
 			platform.RespondError(w, err)
 			return
 		}

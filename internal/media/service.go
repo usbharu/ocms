@@ -44,8 +44,12 @@ func (s *Service) Handler() http.Handler {
 	return platform.Internal(m)
 }
 func (s *Service) asset(r *http.Request) (catalog.Asset, error) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		return catalog.Asset{}, &platform.HTTPError{Status: 404}
+	}
 	var a catalog.Asset
-	err := platform.Call(r.Context(), "GET", s.Catalog+"/internal/assets/"+r.PathValue("id")+"/authorize?action=read", r.Header.Get("X-Principal"), nil, &a)
+	err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "internal", "assets", id)+"/authorize?action=read", r.Header.Get("X-Principal"), nil, &a)
 	if err == nil && a.BlobID == nil {
 		err = &platform.HTTPError{Status: 409}
 	}
@@ -60,8 +64,12 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 	if !platform.Decode(w, r, &in) {
 		return
 	}
+	if !platform.ValidID(r.PathValue("id")) || !platform.ValidID(in.BlobID) || !platform.ValidID(in.Lease) || (in.Rendition != "" && !platform.ValidID(in.Rendition)) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return
+	}
 	var allowed bool
-	err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM media.processing_jobs WHERE id::text=$1 AND source_blob_id::text=$2 AND lease_token::text=$3 AND status='running' AND locked_until>now() AND ($4='' OR EXISTS(SELECT 1 FROM media.renditions WHERE source_blob_id::text=$2 AND output_blob_id::text=$4)))`, r.PathValue("id"), in.BlobID, in.Lease, in.Rendition).Scan(&allowed)
+	err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM media.processing_jobs WHERE id=$1 AND source_blob_id=$2 AND lease_token=$3 AND status='running' AND locked_until>now() AND ($4='' OR EXISTS(SELECT 1 FROM media.renditions WHERE source_blob_id=$2 AND output_blob_id=nullif($4,'')::uuid)))`, r.PathValue("id"), in.BlobID, in.Lease, in.Rendition).Scan(&allowed)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -112,8 +120,13 @@ func (s *Service) listRenditions(w http.ResponseWriter, r *http.Request, include
 	platform.JSON(w, 200, response)
 }
 func (s *Service) enqueue(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var a catalog.Asset
-	err := platform.Call(r.Context(), "GET", s.Catalog+"/internal/assets/"+r.PathValue("id")+"/authorize?action=write", r.Header.Get("X-Principal"), nil, &a)
+	err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "internal", "assets", id)+"/authorize?action=write", r.Header.Get("X-Principal"), nil, &a)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -146,8 +159,13 @@ func (s *Service) enqueue(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 202, j)
 }
 func (s *Service) getJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var j contracts.Job
-	err := s.DB.QueryRow(r.Context(), `SELECT id,source_blob_id,job_type,status,attempts,error_code FROM media.processing_jobs WHERE id::text=$1`, r.PathValue("id")).Scan(&j.ID, &j.BlobID, &j.Type, &j.Status, &j.Attempts, &j.Error)
+	err := s.DB.QueryRow(r.Context(), `SELECT id,source_blob_id,job_type,status,attempts,error_code FROM media.processing_jobs WHERE id=$1`, id).Scan(&j.ID, &j.BlobID, &j.Type, &j.Status, &j.Attempts, &j.Error)
 	if errors.Is(err, pgx.ErrNoRows) {
 		platform.Error(w, 404, "NOT_FOUND")
 		return
@@ -356,7 +374,7 @@ func (s *Service) pollEvents(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = platform.Call(ctx, "POST", s.Catalog+"/internal/events/"+event.ID+"/ack", "", nil, nil); err != nil {
+		if err = platform.Call(ctx, "POST", platform.URLPath(s.Catalog, "internal", "events", event.ID, "ack"), "", nil, nil); err != nil {
 			return err
 		}
 	}

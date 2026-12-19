@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,7 +96,7 @@ func ffmpegAt(ctx context.Context, input, output, seek string, args ...string) e
 	return err
 }
 func (s *Service) download(ctx context.Context, j contracts.Job, dir string) (string, error) {
-	return downloadFile(ctx, s.Transfer+"/internal/blobs/"+j.BlobID+"/content", filepath.Join(dir, "source"))
+	return downloadFile(ctx, platform.URLPath(s.Transfer, "internal", "blobs", j.BlobID, "content"), filepath.Join(dir, "source"))
 }
 
 func downloadFile(ctx context.Context, url, file string) (string, error) {
@@ -132,7 +133,7 @@ func (s *Service) sourceType(ctx context.Context, blob string) (string, error) {
 	var out struct {
 		MIME string `json:"mime_type"`
 	}
-	err := platform.Call(ctx, "GET", s.Catalog+"/internal/blobs/"+blob+"/info", "", nil, &out)
+	err := platform.Call(ctx, "GET", platform.URLPath(s.Catalog, "internal", "blobs", blob, "info"), "", nil, &out)
 	return out.MIME, err
 }
 func (s *Service) storeOutput(ctx context.Context, j contracts.Job, path, profile, mime string) error {
@@ -148,7 +149,7 @@ func (s *Service) storeOutput(ctx context.Context, j contracts.Job, path, profil
 	if stat.Size() > maxWorkBytes {
 		return processingError("OUTPUT_TOO_LARGE")
 	}
-	req, err := platform.Request(ctx, "POST", s.Transfer+"/internal/blobs/"+j.BlobID+"/derivatives?profile="+profile, file)
+	req, err := platform.Request(ctx, "POST", platform.URLPath(s.Transfer, "internal", "blobs", j.BlobID, "derivatives")+"?profile="+url.QueryEscape(profile), file)
 	if err != nil {
 		return err
 	}

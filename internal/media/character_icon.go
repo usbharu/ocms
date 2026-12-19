@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"ocms/internal/contracts"
 	"ocms/internal/platform"
@@ -144,7 +143,7 @@ func (s *Service) characterIcon(ctx context.Context, j contracts.Job) error {
 
 func (s *Service) requestCharacterIcon(w http.ResponseWriter, r *http.Request) {
 	blob := r.PathValue("id")
-	if _, err := uuid.Parse(blob); err != nil {
+	if !platform.ValidID(blob) {
 		platform.Error(w, 404, "NOT_FOUND")
 		return
 	}

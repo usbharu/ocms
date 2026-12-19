@@ -62,7 +62,7 @@ func (s *Service) deliverBlobState(ctx context.Context, blob string, state contr
 		return err
 	}
 	if err == nil {
-		if err = platform.Call(ctx, "POST", s.Catalog+"/internal/blobs/"+blob+"/processing-state", "", state, nil); err != nil {
+		if err = platform.Call(ctx, "POST", platform.URLPath(s.Catalog, "internal", "blobs", blob, "processing-state"), "", state, nil); err != nil {
 			return err
 		}
 	}

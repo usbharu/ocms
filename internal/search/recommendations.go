@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -137,6 +136,11 @@ func rankWithLimit(source catalog.Asset, assets []catalog.Asset, hashes map[stri
 }
 
 func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	ratings, err := contracts.ParseRatings(r.URL.Query())
 	if err != nil {
 		platform.Error(w, 400, "INVALID_RATING")
@@ -158,7 +162,7 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	defer platform.Duration(ctx, "media.search.duration", started)
 	principal := r.Header.Get("X-Principal")
-	sourceURL := s.Catalog + "/api/v1/assets/" + url.PathEscape(r.PathValue("id"))
+	sourceURL := platform.URLPath(s.Catalog, "api", "v1", "assets", id)
 	var source catalog.Asset
 	if err := platform.Call(ctx, "GET", sourceURL, principal, nil, &source); err != nil {
 		platform.RespondError(w, err)
@@ -223,7 +227,7 @@ func (s *Service) recommendationHashes(r *http.Request, a catalog.Asset) (map[st
 		state := "pending"
 		for _, id := range a.MemberIDs {
 			var member catalog.Asset
-			if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(id), r.Header.Get("X-Principal"), nil, &member); err != nil {
+			if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", id), r.Header.Get("X-Principal"), nil, &member); err != nil {
 				return nil, "", err
 			}
 			matches, next, err := s.recommendationHashes(r, member)

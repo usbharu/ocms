@@ -42,23 +42,26 @@ func TestPDFThumbnailProfilesUseSharedLimit(t *testing.T) {
 }
 
 func TestWorkerRenditionReadRequiresJobAuthorization(t *testing.T) {
-	for _, rendition := range []string{"", "derived-blob"} {
+	const sourceBlob = "00000000-0000-4000-8000-000000000001"
+	const jobID = "00000000-0000-4000-8000-000000000002"
+	const derivedBlob = "00000000-0000-4000-8000-000000000003"
+	for _, rendition := range []string{"", derivedBlob} {
 		t.Run(rendition, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var in map[string]string
 				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 					t.Error(err)
 				}
-				if r.URL.Path != "/internal/jobs/job-id/authorize" || in["blob_id"] != "source-blob" || in["lease_token"] != "lease" || in["rendition_blob_id"] != rendition {
+				if r.URL.Path != "/internal/jobs/"+jobID+"/authorize" || in["blob_id"] != sourceBlob || in["lease_token"] != "lease" || in["rendition_blob_id"] != rendition {
 					t.Error("incorrect Job or rendition authorization")
 				}
 				w.WriteHeader(403)
 			}))
 			defer upstream.Close()
 			t.Setenv("MEDIA_URL", upstream.URL)
-			req := httptest.NewRequest("GET", "/internal/blobs/source-blob/content?rendition="+rendition, nil)
-			req.SetPathValue("id", "source-blob")
-			req.Header.Set("X-Job-ID", "job-id")
+			req := httptest.NewRequest("GET", "/internal/blobs/"+sourceBlob+"/content?rendition="+rendition, nil)
+			req.SetPathValue("id", sourceBlob)
+			req.Header.Set("X-Job-ID", jobID)
 			req.Header.Set("X-Job-Lease", "lease")
 			response := httptest.NewRecorder()
 			// No DB or S3: a rejected lease must return before either is accessed.
@@ -68,23 +71,32 @@ func TestWorkerRenditionReadRequiresJobAuthorization(t *testing.T) {
 			}
 		})
 	}
+	response := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/internal/blobs/"+sourceBlob+"/content", nil)
+	req.SetPathValue("id", sourceBlob)
+	req.Header.Set("X-Job-ID", "../"+jobID)
+	(&Service{}).workerRead(response, req)
+	if response.Code != 403 {
+		t.Fatalf("injected Job ID accepted: %d", response.Code)
+	}
 }
 
 func TestPreviewRequiresAuthorizedRenditionLookup(t *testing.T) {
+	const assetID = "00000000-0000-4000-8000-000000000003"
 	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			calls := 0
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.URL.Path != "/internal/assets/asset-id/renditions" || r.Header.Get("X-Principal") != "reader" {
+				if r.URL.Path != "/internal/assets/"+assetID+"/renditions" || r.Header.Get("X-Principal") != "reader" {
 					t.Error("incorrect authorized lookup")
 				}
 				w.WriteHeader(status)
 			}))
 			defer upstream.Close()
 			t.Setenv("MEDIA_URL", upstream.URL)
-			req := httptest.NewRequest("GET", "/api/v1/assets/asset-id/preview", nil)
-			req.SetPathValue("id", "asset-id")
+			req := httptest.NewRequest("GET", "/api/v1/assets/"+assetID+"/preview", nil)
+			req.SetPathValue("id", assetID)
 			req.Header.Set("X-Principal", "reader")
 			response := httptest.NewRecorder()
 			(&Service{}).preview(response, req)
@@ -96,6 +108,8 @@ func TestPreviewRequiresAuthorizedRenditionLookup(t *testing.T) {
 }
 
 func TestFacePreviewRequestsMissingCropOncePerBlob(t *testing.T) {
+	const assetID = "00000000-0000-4000-8000-000000000003"
+	const blobID = "00000000-0000-4000-8000-000000000004"
 	for _, tc := range []struct {
 		name     string
 		mime     string
@@ -108,13 +122,13 @@ func TestFacePreviewRequestsMissingCropOncePerBlob(t *testing.T) {
 			requested := 0
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/internal/assets/asset-id/renditions":
+				case "/internal/assets/" + assetID + "/renditions":
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"asset":      map[string]string{"asset_id": "asset-id", "blob_id": "blob-id", "mime_type": tc.mime},
+						"asset":      map[string]string{"asset_id": assetID, "blob_id": blobID, "mime_type": tc.mime},
 						"renditions": []any{},
 					})
-				case "/internal/blobs/blob-id/character-icon":
+				case "/internal/blobs/" + blobID + "/character-icon":
 					if r.Method != "POST" {
 						t.Error("unexpected method")
 					}
@@ -126,8 +140,8 @@ func TestFacePreviewRequestsMissingCropOncePerBlob(t *testing.T) {
 			}))
 			defer upstream.Close()
 			t.Setenv("MEDIA_URL", upstream.URL)
-			req := httptest.NewRequest("GET", "/api/v1/assets/asset-id/preview?face=1", nil)
-			req.SetPathValue("id", "asset-id")
+			req := httptest.NewRequest("GET", "/api/v1/assets/"+assetID+"/preview?face=1", nil)
+			req.SetPathValue("id", assetID)
 			req.Header.Set("X-Principal", "reader")
 			response := httptest.NewRecorder()
 			(&Service{}).preview(response, req)

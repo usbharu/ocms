@@ -154,7 +154,7 @@ func (s *Service) tag(ctx context.Context, j contracts.Job) error {
 			return err
 		}
 	}
-	return platform.Call(ctx, "POST", s.Catalog+"/internal/blobs/"+j.BlobID+"/tags", "", map[string]any{"rating": rating, "tags": sortedTags(scores), "characters": sortedTags(characters), "model_id": contracts.TagModel, "model_revision": contracts.TagRevision}, nil)
+	return platform.Call(ctx, "POST", platform.URLPath(s.Catalog, "internal", "blobs", j.BlobID, "tags"), "", map[string]any{"rating": rating, "tags": sortedTags(scores), "characters": sortedTags(characters), "model_id": contracts.TagModel, "model_revision": contracts.TagRevision}, nil)
 }
 
 func restrictiveRating(current, next string) string {
