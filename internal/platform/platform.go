@@ -85,7 +85,20 @@ func Internal(next http.Handler) http.Handler {
 	})
 }
 
-var Client = &http.Client{Transport: SafeTransport{Base: http.DefaultTransport}, Timeout: 10 * time.Minute}
+func newClientTransport() *http.Transport {
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	transport.MaxIdleConns = 100
+	transport.MaxIdleConnsPerHost = 32
+	transport.IdleConnTimeout = 90 * time.Second
+	return transport
+}
+
+var Client = &http.Client{Transport: SafeTransport{Base: newClientTransport()}, Timeout: 10 * time.Minute}
 
 func Call(ctx context.Context, method, url, user string, input, output any) error {
 	var body io.Reader
@@ -109,11 +122,16 @@ func Call(ctx context.Context, method, url, user string, input, output any) erro
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 400 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 		return &HTTPError{Status: res.StatusCode}
 	}
 	if output != nil {
-		return json.NewDecoder(res.Body).Decode(output)
+		err = json.NewDecoder(res.Body).Decode(output)
+		if err != nil {
+			return err
+		}
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 	return nil
 }
 

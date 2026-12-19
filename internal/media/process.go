@@ -109,6 +109,7 @@ func downloadFile(ctx context.Context, url, file string) (string, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return "", processingError("SOURCE_UNAVAILABLE")
 	}
 	out, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -160,6 +161,7 @@ func (s *Service) storeOutput(ctx context.Context, j contracts.Job, path, profil
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return processingError("DERIVATIVE_STORE_FAILED")
 	}
 	var out struct {

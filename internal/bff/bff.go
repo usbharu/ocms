@@ -48,6 +48,8 @@ type Service struct {
 	maxFlows        int
 	maxPrincipals   int
 	lastCleanup     time.Time
+	proxyMu         sync.Mutex
+	proxies         map[string]*httputil.ReverseProxy
 	lookupPrincipal func(context.Context, string, string) (string, error)
 	oauth           oauth2.Config
 	verifier        *oidc.IDTokenVerifier
@@ -456,6 +458,68 @@ func (s *Service) auth(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+type proxyStateKey struct{}
+type proxyState struct{ cacheable bool }
+
+type cacheAwareWriter struct {
+	http.ResponseWriter
+	state *proxyState
+}
+
+func (w *cacheAwareWriter) WriteHeader(status int) {
+	if w.state.cacheable {
+		w.ResponseWriter.Header().Set("Cache-Control", "private, no-cache")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (s *Service) proxyFor(upstream string) (*httputil.ReverseProxy, error) {
+	target, err := url.Parse(upstream)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return nil, errors.New("invalid upstream")
+	}
+	s.proxyMu.Lock()
+	defer s.proxyMu.Unlock()
+	if s.proxies == nil {
+		s.proxies = map[string]*httputil.ReverseProxy{}
+	}
+	if proxy := s.proxies[upstream]; proxy != nil {
+		return proxy, nil
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = platform.Client.Transport
+	original := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		original(req)
+		req.Header.Set("X-Service-Token", os.Getenv("INTERNAL_TOKEN"))
+		req.Header.Del("X-CSRF-Token")
+	}
+	proxy.ModifyResponse = func(response *http.Response) error {
+		state, _ := response.Request.Context().Value(proxyStateKey{}).(*proxyState)
+		if state == nil {
+			return nil
+		}
+		path := response.Request.URL.Path
+		method := response.Request.Method
+		// ReverseProxy adds upstream headers to the default no-store header.
+		// Only successful media responses may replace that default.
+		if strings.HasPrefix(path, "/api/v1/assets/") && (strings.HasSuffix(path, "/content") || strings.HasSuffix(path, "/preview")) &&
+			(method == "GET" || method == "HEAD") &&
+			(response.StatusCode == 200 || response.StatusCode == 206 || response.StatusCode == 304) &&
+			response.Header.Get("Cache-Control") == "private, no-cache" {
+			state.cacheable = true
+			response.Header.Add("Vary", "Cookie")
+		} else {
+			response.Header.Del("Cache-Control")
+		}
+		return nil
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { platform.Error(w, 503, "SERVICE_UNAVAILABLE") }
+	s.proxies[upstream] = proxy
+	return proxy, nil
+}
+
 func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	upstream := os.Getenv("CATALOG_URL")
@@ -471,35 +535,14 @@ func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 404, "NOT_FOUND")
 		return
 	}
-	target, err := url.Parse(upstream)
+	proxy, err := s.proxyFor(upstream)
 	if err != nil {
 		platform.Error(w, 503, "SERVICE_UNAVAILABLE")
 		return
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = platform.Client.Transport
-	original := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		original(req)
-		req.Header.Set("X-Service-Token", os.Getenv("INTERNAL_TOKEN"))
-		req.Header.Del("X-CSRF-Token")
-	}
-	proxy.ModifyResponse = func(response *http.Response) error {
-		// ReverseProxy adds upstream headers to the default no-store header.
-		// Only successful media responses may replace that default.
-		if strings.HasPrefix(path, "/api/v1/assets/") && (strings.HasSuffix(path, "/content") || strings.HasSuffix(path, "/preview")) &&
-			(r.Method == "GET" || r.Method == "HEAD") &&
-			(response.StatusCode == 200 || response.StatusCode == 206 || response.StatusCode == 304) &&
-			response.Header.Get("Cache-Control") == "private, no-cache" {
-			w.Header().Del("Cache-Control")
-			response.Header.Add("Vary", "Cookie")
-		} else {
-			response.Header.Del("Cache-Control")
-		}
-		return nil
-	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { platform.Error(w, 503, "SERVICE_UNAVAILABLE") }
-	proxy.ServeHTTP(w, r)
+	state := &proxyState{}
+	r = r.WithContext(context.WithValue(r.Context(), proxyStateKey{}, state))
+	proxy.ServeHTTP(&cacheAwareWriter{ResponseWriter: w, state: state}, r)
 }
 
 // SessionDigest is suitable for future shared session storage without persisting cookies.
