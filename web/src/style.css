@@ -2988,3 +2988,15 @@ summary::marker {
 .theme-switching *::after {
   transition: none;
 }
+
+.app-error {
+  margin: 4rem auto;
+  max-width: 40rem;
+  padding: 2rem;
+  text-align: center;
+}
+
+.app-error button {
+  margin-top: 1rem;
+  padding: 0.5rem 1.25rem;
+}
