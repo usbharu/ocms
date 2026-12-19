@@ -225,7 +225,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{service_name=~\"bff|catalog|transfer|search|worker|embedding-runtime\"}",
+          "expr": "{service_name=~\"bff|catalog|transfer|search|worker|embedding-runtime|recommendation-engine\"}",
           "queryType": "range"
         }
       ],

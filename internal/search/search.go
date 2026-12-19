@@ -38,6 +38,8 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("POST /internal/index", s.index)
 	m.HandleFunc("POST /internal/embeddings", s.embeddings)
 	m.HandleFunc("GET /internal/passages/{id}", s.passages)
+	m.HandleFunc("POST /internal/blobs/purge", s.purgeBlobs)
+	m.HandleFunc("POST /internal/maintenance", s.maintenance)
 	return platform.Internal(m)
 }
 
@@ -124,7 +126,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		direct = out.Assets
-		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,content,page_number,start_ms,end_ms FROM search.passages WHERE content &@~ $1 ORDER BY id LIMIT 1000`, in.Query)
+		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,content,page_number,start_ms,end_ms FROM search.passages WHERE content &@~ $1 ORDER BY pgroonga_score(tableoid,ctid) DESC,id LIMIT 1000`, in.Query)
 		if err != nil {
 			platform.RespondError(w, err)
 			return
@@ -154,6 +156,10 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 	if in.Mode != "keyword" {
 		var embedding contracts.Embedding
 		if err := platform.Call(r.Context(), "POST", s.Runtime+"/encode", "", map[string]any{"kind": "text", "text": in.Query, "query": true}, &embedding); err != nil {
+			if in.Mode == "hybrid" {
+				s.respond(w, r, in, candidates, direct)
+				return
+			}
 			platform.Error(w, 503, "EMBEDDING_UNAVAILABLE")
 			return
 		}
@@ -162,7 +168,17 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 			platform.Error(w, 503, "EMBEDDING_INVALID")
 			return
 		}
-		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,page_number,start_ms,end_ms FROM search.embeddings WHERE model_id=$2 AND model_revision=$3 ORDER BY embedding <=> $1::vector LIMIT 1000`, vector, embedding.Model, embedding.Revision)
+		tx, err := s.DB.Begin(r.Context())
+		if err != nil {
+			platform.RespondError(w, err)
+			return
+		}
+		defer tx.Rollback(r.Context())
+		if _, err = tx.Exec(r.Context(), `SELECT set_config('hnsw.ef_search','200',true),set_config('hnsw.iterative_scan','relaxed_order',true)`); err != nil {
+			platform.RespondError(w, err)
+			return
+		}
+		rows, err := tx.Query(r.Context(), `SELECT blob_id,page_number,start_ms,end_ms FROM search.embeddings WHERE model_id=$2 AND model_revision=$3 ORDER BY embedding <=> $1::vector LIMIT 1000`, vector, embedding.Model, embedding.Revision)
 		if err != nil {
 			platform.RespondError(w, err)
 			return
@@ -315,6 +331,10 @@ func (s *Service) respond(w http.ResponseWriter, r *http.Request, in query, cand
 	platform.JSON(w, 200, map[string]any{"mode": in.Mode, "assets": out})
 }
 func (s *Service) similar(w http.ResponseWriter, r *http.Request) {
+	if !platform.ValidID(r.PathValue("id")) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	ratings, err := contracts.ParseRatings(r.URL.Query())
 	if err != nil {
 		platform.Error(w, 400, "INVALID_RATING")
@@ -343,13 +363,13 @@ func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID str
 		platform.Error(w, 400, "ASSET_REQUIRED")
 		return
 	}
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(assetID), r.Header.Get("X-Principal"), nil, &a); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", assetID), r.Header.Get("X-Principal"), nil, &a); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
 	if a.CompositeID != "" {
 		var parent catalog.Asset
-		if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(a.CompositeID), r.Header.Get("X-Principal"), nil, &parent); err != nil {
+		if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "assets", a.CompositeID), r.Header.Get("X-Principal"), nil, &parent); err != nil {
 			platform.RespondError(w, err)
 			return
 		}
@@ -401,7 +421,17 @@ func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID str
 			return
 		}
 	} else {
-		rows, err := s.DB.Query(r.Context(), `SELECT b.blob_id,min(a.phash <~> b.phash),min(b.page_number),min(b.frame_ms),count(DISTINCT a.ordinal),count(DISTINCT b.ordinal) FROM search.perceptual_hashes a JOIN search.perceptual_hashes b ON a.blob_id<>b.blob_id AND (a.phash <~> b.phash)<=12 WHERE a.blob_id=$1 GROUP BY b.blob_id ORDER BY min(a.phash <~> b.phash) LIMIT 1000`, *a.BlobID)
+		rows, err := s.DB.Query(r.Context(), `SELECT b.blob_id,min(b.distance),min(b.page_number),min(b.frame_ms),count(DISTINCT a.ordinal),count(DISTINCT b.ordinal)
+ FROM search.perceptual_hashes a
+ CROSS JOIN LATERAL (
+  SELECT c.blob_id,c.ordinal,c.page_number,c.frame_ms,(a.phash <~> c.phash) AS distance
+  FROM search.perceptual_hashes c
+  WHERE c.blob_id<>a.blob_id
+  ORDER BY a.phash <~> c.phash
+  LIMIT 200
+ ) b
+ WHERE a.blob_id=$1 AND b.distance<=12
+ GROUP BY b.blob_id ORDER BY min(b.distance) LIMIT 1000`, *a.BlobID)
 		if err != nil {
 			platform.RespondError(w, err)
 			return
@@ -459,7 +489,12 @@ func vectorString(vector []float64) (string, error) {
 	return string(data), err
 }
 func (s *Service) authorizeJob(w http.ResponseWriter, r *http.Request, blob string) bool {
-	err := platform.Call(r.Context(), "POST", s.Media+"/internal/jobs/"+r.Header.Get("X-Job-ID")+"/authorize", "", map[string]string{"blob_id": blob, "lease_token": r.Header.Get("X-Job-Lease")}, nil)
+	jobID := r.Header.Get("X-Job-ID")
+	if !platform.ValidID(blob) || !platform.ValidID(jobID) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return false
+	}
+	err := platform.Call(r.Context(), "POST", platform.URLPath(s.Media, "internal", "jobs", jobID, "authorize"), "", map[string]string{"blob_id": blob, "lease_token": r.Header.Get("X-Job-Lease")}, nil)
 	if err != nil {
 		platform.Error(w, 403, "JOB_FORBIDDEN")
 		return false
@@ -467,10 +502,15 @@ func (s *Service) authorizeJob(w http.ResponseWriter, r *http.Request, blob stri
 	return true
 }
 func (s *Service) passages(w http.ResponseWriter, r *http.Request) {
-	if !s.authorizeJob(w, r, r.PathValue("id")) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT kind,ordinal,page_number,start_ms,end_ms,content FROM search.passages WHERE blob_id::text=$1 ORDER BY kind,ordinal`, r.PathValue("id"))
+	if !s.authorizeJob(w, r, id) {
+		return
+	}
+	rows, err := s.DB.Query(r.Context(), `SELECT kind,ordinal,page_number,start_ms,end_ms,content FROM search.passages WHERE blob_id=$1 ORDER BY kind,ordinal`, id)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -515,12 +555,14 @@ func (s *Service) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	_, err = tx.Exec(r.Context(), `DELETE FROM search.passages WHERE blob_id=$1`, in.BlobID)
-	if err == nil {
-		_, err = tx.Exec(r.Context(), `DELETE FROM search.perceptual_hashes WHERE blob_id=$1`, in.BlobID)
-	}
-	if err == nil {
-		_, err = tx.Exec(r.Context(), `DELETE FROM search.audio_fingerprints WHERE blob_id=$1`, in.BlobID)
+	if r.URL.Query().Get("append") != "1" {
+		_, err = tx.Exec(r.Context(), `DELETE FROM search.passages WHERE blob_id=$1`, in.BlobID)
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `DELETE FROM search.perceptual_hashes WHERE blob_id=$1`, in.BlobID)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `DELETE FROM search.audio_fingerprints WHERE blob_id=$1`, in.BlobID)
+		}
 	}
 	for _, p := range in.Passages {
 		if err != nil {
@@ -557,7 +599,9 @@ func (s *Service) embeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	_, err = tx.Exec(r.Context(), `DELETE FROM search.embeddings WHERE blob_id=$1`, in.BlobID)
+	if r.URL.Query().Get("append") != "1" {
+		_, err = tx.Exec(r.Context(), `DELETE FROM search.embeddings WHERE blob_id=$1`, in.BlobID)
+	}
 	for _, e := range in.Embeddings {
 		if err != nil {
 			break

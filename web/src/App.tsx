@@ -14,6 +14,7 @@ import {
   useNavigationType,
 } from 'react-router';
 import { AssetGroupsEditor } from './components/groups/AssetGroupsEditor';
+import { GroupHeading } from './components/groups/GroupHeading';
 import { GroupsPage } from './components/groups/GroupsPage';
 import { AppHeader } from './components/library/AppHeader';
 import { AssetDetails } from './components/library/AssetDetails';
@@ -29,6 +30,7 @@ import { UploadProgress } from './components/library/UploadProgress';
 import { CharacterIcon } from './components/tags/CharacterIcon';
 import { Button } from './components/ui/button';
 import { NativeSelect } from './components/ui/native-select';
+import { apiRequest, clearApiCache, isAbortError } from './lib/api';
 import {
   type Asset,
   type AssetChanges,
@@ -42,7 +44,6 @@ import {
   kindOf,
   kinds,
   type LibrarySort,
-  type Me,
   type Mode,
   matchesCharacterPresence,
   pageSize,
@@ -60,11 +61,8 @@ import {
   parseRoute,
   type Section,
 } from './lib/routes';
-import {
-  filterDuplicateUploadFiles,
-  type UploadTask,
-  uploadFile,
-} from './lib/uploads';
+import { useAuthSession } from './lib/useAuthSession';
+import { useUploads } from './lib/useUploads';
 
 declare const __OCMS_VERSION__: string;
 
@@ -142,10 +140,7 @@ export function App() {
     kind: 'all' as Kind,
   });
   const sectionRef = useRef(section);
-  const [me, setMe] = useState<Me | null>(null);
   const [characterIcon, setCharacterIcon] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [dev, setDev] = useState(false);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState<number | null>(null);
@@ -170,9 +165,6 @@ export function App() {
   const personal = Boolean(context.personalized && !context.source);
   const [searching, setSearching] = useState(false);
   const [viewerLoading, setViewerLoading] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
-  const uploadRunning = useRef(false);
   const uploadInput = useRef<HTMLInputElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
   const fileList = useRef<HTMLElement>(null);
@@ -190,38 +182,30 @@ export function App() {
     }
   }, [view]);
 
-  async function request(path: string, init: RequestInit = {}) {
-    const res = await fetch(path, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': me?.csrf_token ?? '',
-        ...init.headers,
+  const { me, setMe, authLoading, setAuthLoading, dev, checkSession } =
+    useAuthSession(setError);
+  function request<T = unknown>(path: string, init: RequestInit = {}) {
+    return apiRequest<T>(path, init, me?.csrf_token ?? '');
+  }
+  const { progress, uploadTasks, processUploads, cancelUploads, upload } =
+    useUploads({
+      me,
+      request,
+      setError,
+      onUploaded: () => {
+        loadedCollection.current = '';
       },
     });
-    if (!res.ok) {
-      const code = (await res.json().catch(() => ({}))).error;
-      throw Object.assign(
-        new Error(
-          code === 'RECOMMENDATION_SESSION_EXPIRED' ||
-            code === 'RECOMMENDATION_SESSION_STALE'
-            ? 'おすすめの情報が更新されました。更新ボタンで取得し直してください。'
-            : path.startsWith('/api/v1/recommendations')
-              ? 'おすすめを取得できませんでした。時間をおいて再試行してください。'
-              : (code ?? `HTTP ${res.status}`),
-        ),
-        { status: res.status },
-      );
-    }
-    return res.status === 204 ? null : res.json();
-  }
 
   async function refresh(
     next: SearchContext = context,
     nextPage = page,
     nextKind: Kind = kind,
     preserveSession = false,
+    signal?: AbortSignal,
   ): Promise<Asset[] | undefined> {
+    const withSignal = (init: RequestInit = {}): RequestInit =>
+      signal ? { ...init, signal } : init;
     collectionRef.current = { context: next, page: nextPage, kind: nextKind };
     const version = ++requestVersion.current;
     setError('');
@@ -246,7 +230,7 @@ export function App() {
             : {}),
           ...(reuse ? { session_id: reuse, page: String(nextPage) } : {}),
         });
-        res = await request(`/api/v1/recommendations?${params}`);
+        res = await request(`/api/v1/recommendations?${params}`, withSignal());
         next = {
           ...next,
           sessionId: res.session_id,
@@ -261,31 +245,37 @@ export function App() {
           params.set('has_character', next.hasCharacter.join(','));
         res = await request(
           `/api/v1/assets/${next.source.asset_id}/${next.mode === 'recommendation' ? 'recommendations' : next.mode === 'perceptual' ? 'similar' : 'duplicates'}${params.size ? `?${params}` : ''}`,
+          withSignal(),
         );
       } else if (next.query && !next.tag && !next.character) {
-        res = await request('/api/v1/search', {
-          method: 'POST',
-          body: JSON.stringify({
-            ...(next.groupIds?.length
-              ? {
-                  group_id:
-                    next.groupIds.length === 1
-                      ? next.groupIds[0]
-                      : next.groupIds,
-                }
-              : {}),
-            query: next.query,
-            mode: next.mode,
-            limit: 200,
-            media_types:
-              nextKind === 'all'
-                ? undefined
-                : [nextKind === 'document' ? 'pdf' : nextKind],
-            ratings: next.ratings,
-            ...(next.hasCharacter ? { has_character: next.hasCharacter } : {}),
-            ...(next.favorites ? { favorites: true } : {}),
+        res = await request(
+          '/api/v1/search',
+          withSignal({
+            method: 'POST',
+            body: JSON.stringify({
+              ...(next.groupIds?.length
+                ? {
+                    group_id:
+                      next.groupIds.length === 1
+                        ? next.groupIds[0]
+                        : next.groupIds,
+                  }
+                : {}),
+              query: next.query,
+              mode: next.mode,
+              limit: 200,
+              media_types:
+                nextKind === 'all'
+                  ? undefined
+                  : [nextKind === 'document' ? 'pdf' : nextKind],
+              ratings: next.ratings,
+              ...(next.hasCharacter
+                ? { has_character: next.hasCharacter }
+                : {}),
+              ...(next.favorites ? { favorites: true } : {}),
+            }),
           }),
-        });
+        );
       } else {
         const params = new URLSearchParams();
         for (const id of next.groupIds ?? []) params.append('group_id', id);
@@ -299,7 +289,7 @@ export function App() {
         params.set('limit', String(pageSize));
         params.set('offset', String((nextPage - 1) * pageSize));
         if (nextKind !== 'all') params.set('kind', nextKind);
-        res = await request(`/api/v1/assets?${params}`);
+        res = await request(`/api/v1/assets?${params}`, withSignal());
         if (
           version === requestVersion.current &&
           res.total !== undefined &&
@@ -307,7 +297,13 @@ export function App() {
           res.total <= (nextPage - 1) * pageSize
         ) {
           const correctedPage = Math.max(1, Math.ceil(res.total / pageSize));
-          const result = await refresh(next, correctedPage, nextKind);
+          const result = await refresh(
+            next,
+            correctedPage,
+            nextKind,
+            false,
+            signal,
+          );
           if (version + 1 === requestVersion.current) {
             navigate(
               route.assetId
@@ -374,6 +370,7 @@ export function App() {
         return res.assets;
       }
     } catch (error) {
+      if (isAbortError(error)) return;
       if (version === requestVersion.current) {
         setRecommendationFailed(
           next.mode === 'recommendation' || Boolean(next.personalized),
@@ -393,33 +390,6 @@ export function App() {
     }
   }
   useEffect(() => {
-    fetch('/auth/config')
-      .then((r) => r.json())
-      .then((c) => setDev(c.development))
-      .catch(() => setError('接続できません'));
-    let controller: AbortController | undefined;
-    function checkSession() {
-      controller?.abort();
-      controller = new AbortController();
-      const { signal } = controller;
-      void fetch('/api/v1/me', { signal, cache: 'no-store' })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((identity: Me | null) => {
-          if (!signal.aborted) setMe(identity);
-        })
-        .catch(() => {
-          if (!signal.aborted) {
-            setMe(null);
-            setError('接続できません');
-          }
-        })
-        .finally(() => {
-          if (!signal.aborted) {
-            controller = undefined;
-            setAuthLoading(false);
-          }
-        });
-    }
     function restore(event: PageTransitionEvent) {
       if (!event.persisted) return;
       // A restored document can outlive its session and the ACLs it displayed.
@@ -434,13 +404,9 @@ export function App() {
       setViewerOpen(false);
       checkSession();
     }
-    checkSession();
     window.addEventListener('pageshow', restore);
-    return () => {
-      controller?.abort();
-      window.removeEventListener('pageshow', restore);
-    };
-  }, []);
+    return () => window.removeEventListener('pageshow', restore);
+  }, [checkSession, setAuthLoading, setMe]);
   const principal = me?.principal_id;
   useEffect(() => {
     const character = context.character;
@@ -508,6 +474,7 @@ export function App() {
     if (principalChanged) {
       snapshots.current.clear();
       loadedCollection.current = '';
+      clearApiCache();
       lastPrincipal.current = principal;
     }
     if (location.pathname === '/') {
@@ -570,6 +537,7 @@ export function App() {
           : route.context.mode),
     );
     setSelectedGroupIds(cached?.groupIds ?? route.context.groupIds ?? []);
+    const loadController = new AbortController();
     const load = async () => {
       let next = {
         ...route.context,
@@ -600,8 +568,9 @@ export function App() {
           const source =
             liveSnapshot.current.context.source?.asset_id === route.sourceId
               ? liveSnapshot.current.context.source
-              : await request(
+              : await request<Asset>(
                   `/api/v1/assets/${encodeURIComponent(route.sourceId)}`,
+                  { signal: loadController.signal },
                 );
           if (!active) return;
           next = { ...next, source };
@@ -662,6 +631,7 @@ export function App() {
           route.page,
           route.kind,
           Boolean(next.sessionId),
+          loadController.signal,
         );
         if (!active) return;
         if (!result) return;
@@ -671,8 +641,9 @@ export function App() {
       setSearching(false);
       if (route.assetId) {
         try {
-          const asset = await request(
+          const asset = await request<Asset>(
             `/api/v1/assets/${encodeURIComponent(route.assetId)}`,
+            { signal: loadController.signal },
           );
           if (!active) return;
           if (asset.composite_id) {
@@ -709,6 +680,7 @@ export function App() {
     };
     void load()
       .catch((error: Error) => {
+        if (isAbortError(error)) return;
         if (isActive()) {
           setSelected(null);
           setViewerOpen(false);
@@ -723,6 +695,7 @@ export function App() {
     // The request version invalidates old collection responses immediately on navigation.
     return () => {
       active = false;
+      loadController.abort();
       ++requestVersion.current;
     };
   }, [location.key, me]);
@@ -851,8 +824,10 @@ export function App() {
     if (!selected || !me) return;
     let active = true;
     let timer: number | undefined;
+    let needsPolling = true;
     const controller = new AbortController();
-    const get = (path: string) => request(path, { signal: controller.signal });
+    const get = <T,>(path: string) =>
+      request<T>(path, { signal: controller.signal });
     const update = async () => {
       const version = metadataVersion.current;
       let ds: { renditions: Rendition[] };
@@ -860,23 +835,31 @@ export function App() {
       let asset: Asset & { editable?: boolean };
       let preview: Asset | null = null;
       if (selected.series_kind) {
-        asset = await get(`/api/v1/series/${selected.asset_id}`);
+        asset = await get<Asset & { editable?: boolean }>(
+          `/api/v1/series/${selected.asset_id}`,
+        );
         const previewID =
           selected.matched_asset_id &&
           asset.blob_asset_ids?.includes(selected.matched_asset_id)
             ? selected.matched_asset_id
             : asset.cover_asset_id;
         if (previewID) {
-          preview = await get(`/api/v1/assets/${previewID}`);
-          ds = await get(`/api/v1/assets/${previewID}/renditions`);
+          preview = await get<Asset>(`/api/v1/assets/${previewID}`);
+          ds = await get<{ renditions: Rendition[] }>(
+            `/api/v1/assets/${previewID}/renditions`,
+          );
         } else ds = { renditions: [] };
         js = { jobs: [] };
       } else {
         const [renditionResult, jobResult, assetResult] =
           await Promise.allSettled([
-            get(`/api/v1/assets/${selected.asset_id}/renditions`),
-            get(`/api/v1/assets/${selected.asset_id}/jobs`),
-            get(`/api/v1/assets/${selected.asset_id}`),
+            get<{ renditions: Rendition[] }>(
+              `/api/v1/assets/${selected.asset_id}/renditions`,
+            ),
+            get<{ jobs: Job[] }>(`/api/v1/assets/${selected.asset_id}/jobs`),
+            get<Asset & { editable?: boolean }>(
+              `/api/v1/assets/${selected.asset_id}`,
+            ),
           ]);
         if (renditionResult.status === 'rejected') throw renditionResult.reason;
         if (jobResult.status === 'rejected') throw jobResult.reason;
@@ -927,116 +910,58 @@ export function App() {
     const handleFailure = (
       error: Error & { status?: number },
       initial = false,
-    ) => {
-      if (!active) return;
+    ): boolean => {
+      if (!active) return false;
+      if (error.status === 401) {
+        setMe(null);
+        setError(error.message);
+        return false;
+      }
       if (error.status === 404 || error.status === 403) {
         snapshots.current.clear();
         setSelected(null);
         setViewerOpen(false);
         setAssetMissing(true);
-      } else if (
-        initial &&
-        !['pending', 'uploading'].includes(selected.status)
-      ) {
+        return false;
+      }
+      if (initial && !['pending', 'uploading'].includes(selected.status)) {
         setError(error.message);
       }
+      return true;
+    };
+    const schedule = () => {
+      if (!active || !needsPolling || document.hidden) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void poll(), 5000);
     };
     const poll = async (initial = false) => {
       try {
         await update();
       } catch (error) {
-        handleFailure(error as Error & { status?: number }, initial);
+        if (!handleFailure(error as Error & { status?: number }, initial)) {
+          needsPolling = false;
+        }
       } finally {
-        if (active) timer = window.setTimeout(() => void poll(), 5000);
+        schedule();
       }
     };
+    const onVisibility = () => {
+      if (document.hidden) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      } else if (active && needsPolling && timer === undefined) {
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     void poll(true);
     return () => {
       active = false;
       controller.abort();
       window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [selected?.asset_id, me]);
-
-  async function processUploads(tasks: UploadTask[], filterDuplicates = false) {
-    if (!me || uploadRunning.current) return;
-    uploadRunning.current = true;
-    setError('');
-    setProgress(0);
-    const update = () => setUploadTasks((current) => [...current]);
-    let nextTask = 0;
-    const worker = async () => {
-      while (nextTask < tasks.length) {
-        const task = tasks[nextTask++];
-        task.state = 'uploading';
-        update();
-        try {
-          await uploadFile(task, me.csrf_token, request, (value) => {
-            task.progress = value;
-            setProgress(value);
-            update();
-          });
-          task.state = 'completed';
-        } catch {
-          task.state = 'failed';
-        }
-        update();
-      }
-    };
-    try {
-      if (filterDuplicates) {
-        const retained = new Set(
-          await filterDuplicateUploadFiles(tasks.map((task) => task.file)),
-        );
-        tasks = tasks.filter((task) => retained.has(task.file));
-        setUploadTasks(tasks);
-      }
-      await Promise.all(
-        Array.from({ length: Math.min(10, tasks.length) }, () => worker()),
-      );
-      const lastAsset = [...tasks]
-        .reverse()
-        .find((task) => task.state === 'completed')?.session?.asset_id;
-      if (lastAsset) {
-        const asset = await request(`/api/v1/assets/${lastAsset}`);
-        const destination =
-          tasks.find((task) => task.session?.asset_id === lastAsset)?.groupId ??
-          'default';
-        loadedCollection.current = '';
-        navigate(
-          assetURL(
-            asset.asset_id,
-            false,
-            destination === 'default' ? 'library' : 'groups',
-            {
-              ...allFiles,
-              groupIds: [destination],
-            },
-            1,
-            'all',
-          ),
-        );
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      uploadRunning.current = false;
-      setProgress(null);
-    }
-  }
-
-  function upload(files: File[]) {
-    if (uploadRunning.current) return;
-    const tasks: UploadTask[] = files.map((file) => ({
-      id: crypto.randomUUID(),
-      groupId: context.groupIds?.[0] ?? 'default',
-      file,
-      state: 'waiting',
-      progress: 0,
-    }));
-    setUploadTasks([]);
-    void processUploads(tasks, true);
-  }
 
   const run = (action: () => Promise<unknown>) =>
     action().catch((e) => setError(e.message));
@@ -1198,6 +1123,7 @@ export function App() {
   function logout() {
     run(async () => {
       await request('/auth/logout', { method: 'POST' });
+      clearApiCache();
       ++requestVersion.current;
       setMe(null);
       setSection('library');
@@ -1346,7 +1272,7 @@ export function App() {
     ++metadataVersion.current;
     const assetId = selected.asset_id;
     const version = requestVersion.current;
-    const updated: Asset = await request(`/api/v1/assets/${assetId}`, {
+    const updated = await request<Asset>(`/api/v1/assets/${assetId}`, {
       method: 'PATCH',
       body: JSON.stringify(changes),
     });
@@ -1464,7 +1390,9 @@ export function App() {
             <UploadControl
               uploadInput={uploadInput}
               busy={progress !== null}
-              onUpload={upload}
+              onUpload={(files) =>
+                upload(files, context.groupIds?.[0] ?? 'default')
+              }
             />
           )}
       </AppHeader>
@@ -1573,6 +1501,7 @@ export function App() {
                 tasks={uploadTasks}
                 busy={progress !== null}
                 onRetry={(task) => void processUploads([task])}
+                onCancel={cancelUploads}
               />
             )}
             <div className={`library ${selected ? 'has-selection' : ''}`}>
@@ -1894,41 +1823,6 @@ export function App() {
           onClose={() => closeAsset(true)}
         />
       )}
-    </div>
-  );
-}
-
-function GroupHeading({
-  groupId,
-  request,
-}: {
-  groupId?: string;
-  request: (path: string) => Promise<unknown>;
-}) {
-  const api = useRef(request);
-  api.current = request;
-  const [name, setName] = useState(groupId ?? '');
-  useEffect(() => {
-    let active = true;
-    void api
-      .current('/api/v1/groups')
-      .then((result) => {
-        const group = (
-          result as { groups: { group_id: string; name: string }[] }
-        ).groups.find((item) => item.group_id === groupId);
-        if (active) setName(group?.name ?? 'グループが見つかりません');
-      })
-      .catch(() => {
-        if (active) setName('グループ');
-      });
-    return () => {
-      active = false;
-    };
-  }, [groupId]);
-  return (
-    <div className="group-heading">
-      <h1>{name}</h1>
-      <Link to="/groups">グループ一覧</Link>
     </div>
   );
 }

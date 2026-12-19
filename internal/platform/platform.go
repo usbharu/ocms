@@ -22,8 +22,30 @@ func Env(k, fallback string) string {
 	}
 	return fallback
 }
+
+// DBPoolConfig is explicit so a CPU-based default cannot starve services that
+// coordinate short database work with slower external requests.
+func DBPoolConfig(rawURL string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	maxConns := PositiveIntEnv("DB_MAX_CONNS", 16, 256)
+	minConns := PositiveIntEnv("DB_MIN_CONNS", min(2, maxConns), maxConns)
+	cfg.MaxConns = int32(maxConns)
+	cfg.MinConns = int32(minConns)
+	cfg.MaxConnLifetime = time.Hour
+	cfg.MaxConnIdleTime = 30 * time.Minute
+	cfg.HealthCheckPeriod = time.Minute
+	return cfg, nil
+}
+
 func DB(ctx context.Context) (*pgxpool.Pool, error) {
-	return pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	cfg, err := DBPoolConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return nil, errors.New("invalid database configuration")
+	}
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -34,7 +56,11 @@ func Error(w http.ResponseWriter, status int, code string) {
 	JSON(w, status, map[string]string{"error": code})
 }
 func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return DecodeLimit(w, r, v, 64<<10)
+}
+
+func DecodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil {
@@ -59,7 +85,20 @@ func Internal(next http.Handler) http.Handler {
 	})
 }
 
-var Client = &http.Client{Transport: SafeTransport{Base: http.DefaultTransport}, Timeout: 10 * time.Minute}
+func newClientTransport() *http.Transport {
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	transport.MaxIdleConns = 100
+	transport.MaxIdleConnsPerHost = 32
+	transport.IdleConnTimeout = 90 * time.Second
+	return transport
+}
+
+var Client = &http.Client{Transport: SafeTransport{Base: newClientTransport()}, Timeout: 10 * time.Minute}
 
 func Call(ctx context.Context, method, url, user string, input, output any) error {
 	var body io.Reader
@@ -83,11 +122,16 @@ func Call(ctx context.Context, method, url, user string, input, output any) erro
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 400 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 		return &HTTPError{Status: res.StatusCode}
 	}
 	if output != nil {
-		return json.NewDecoder(res.Body).Decode(output)
+		err = json.NewDecoder(res.Body).Decode(output)
+		if err != nil {
+			return err
+		}
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 	return nil
 }
 

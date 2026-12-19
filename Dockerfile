@@ -14,11 +14,18 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 RUN CGO_ENABLED=0 go build -trimpath -o /ocms ./cmd/ocms
 
-FROM alpine:3.25
-RUN apk add --no-cache ca-certificates ffmpeg poppler-utils tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-jpn chromaprint espeak-ng font-dejavu && adduser -D -u 10001 app
-COPY --from=go /ocms /usr/local/bin/ocms
-COPY --from=web /web/dist /app/web
-COPY migrations/ /app/migrations/
+FROM alpine:3.25 AS app-base
+RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app
+COPY --from=go --chown=app:app /ocms /usr/local/bin/ocms
+COPY --from=web --chown=app:app /web/dist /app/web
+COPY --chown=app:app migrations/ /app/migrations/
 USER app
 ENV WEB_DIR=/app/web MIGRATIONS_DIR=/app/migrations
 ENTRYPOINT ["ocms"]
+
+FROM app-base AS worker
+USER root
+RUN apk add --no-cache ffmpeg poppler-utils tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-jpn chromaprint espeak-ng font-dejavu
+USER app
+
+FROM app-base AS app

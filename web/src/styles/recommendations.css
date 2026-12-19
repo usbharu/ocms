@@ -1,0 +1,40 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: feature cascade is reviewed as a whole. */
+/* Recommendations chrome ----------------------------------------------- */
+.recommendations-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.recommendations-header > div {
+  min-width: 0;
+}
+
+.recommendations-header h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.recommendations-header .thumbnail {
+  width: var(--space-4xl);
+  height: var(--space-4xl);
+}
+
+.recommendation-source {
+  margin: var(--space-2xs) 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.recommendation-kind {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-xs);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

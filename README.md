@@ -6,7 +6,7 @@ OCMSは、イラストや漫画などの二次元コンテンツの管理に重�
 
 利用者の認証はOIDCにのみ対応しています。導入には、Pocket IDなどのOIDCプロバイダーが必要です。
 
-現在も開発中で、削除したファイルの物理データ回収は未実装です。公開環境で使う場合は、認証・HTTPS・バックアップを別途用意してください。
+論理削除したファイルの元Blobは、生存Asset・Rendition・処理中Jobから未参照であることを確認し、猶予期間（既定24時間）後にTransferの定期メンテナンスでS3と関連索引から回収します。公開環境で使う場合は、認証・HTTPS・バックアップを別途用意してください。
 
 ![OCMSのライブラリ画面](docs/media-library.png)
 
@@ -62,7 +62,7 @@ docker compose up -d --wait
 
 初期化スクリプトが設定する `AUTH_MODE=development` は開発・検証専用です。ローカルで試す場合の手順は[開発環境の起動](docs/development.md#起動)を参照してください。
 
-初期化では `.env` と `secrets/crypto.yaml` を生成し、既存ファイルは上書きしません。**暗号鍵を失うと保存済みファイルを復号できません。** この2ファイルとDB・ストレージのデータを保持し、バックアップを用意してください。
+初期化では `.env` と `secrets/crypto.yaml` を生成し、既存ファイルは上書きしません。既存の `.env` にサービス別DBパスワード（`CATALOG_DB_PASSWORD`・`TRANSFER_DB_PASSWORD`・`MEDIA_DB_PASSWORD`・`SEARCH_DB_PASSWORD`）がない場合は、再実行で不足分だけを追記します。**暗号鍵を失うと保存済みファイルを復号できません。** この2ファイルとDB・ストレージのデータを保持し、バックアップを用意してください。
 
 ビルドキャッシュへの書き込みが制限される場合は、[起動時の補足](docs/development.md#起動)を参照してください。
 
@@ -83,8 +83,10 @@ GitHub Releaseの公開に合わせて、次のイメージをGHCRへ公開し�
 
 | パッケージ | 用途 |
 |---|---|
-| [ocms](https://github.com/usbharu/ocms/pkgs/container/ocms) | Web画面とアプリケーションの共通イメージ。各サービスとDB移行に使用 |
-| [ocms-runtime](https://github.com/usbharu/ocms/pkgs/container/ocms-runtime) | タグ・キャラクター推定、意味検索、文字起こしと推薦に使用。CPU版とCUDAライブラリ同梱版を提供 |
+| [ocms](https://github.com/usbharu/ocms/pkgs/container/ocms) | Web画面とGoアプリケーションの共通イメージ。BFF・Catalog・Transfer・SearchとDB移行に使用 |
+| [ocms-worker](https://github.com/usbharu/ocms/pkgs/container/ocms-worker) | FFmpeg・Poppler・Tesseract・Chromaprint入りのメディア処理Workerイメージ |
+| [ocms-runtime](https://github.com/usbharu/ocms/pkgs/container/ocms-runtime) | タグ・キャラクター推定、意味検索、文字起こしに使用。CPU版とCUDAライブラリ同梱版を提供 |
+| [ocms-recommender](https://github.com/usbharu/ocms/pkgs/container/ocms-recommender) | お気に入りに基づく推薦を計算する軽量な推薦サービス |
 | [ocms-postgres](https://github.com/usbharu/ocms/pkgs/container/ocms-postgres) | 日本語全文検索・ベクトル検索用の拡張を含むPostgreSQL |
 
 バージョンは[Releases](https://github.com/usbharu/ocms/releases)で確認し、各イメージを同じReleaseにそろえてください。アプリとPostgreSQLにはReleaseタグ、Runtimeには末尾に `-cpu` または `-cuda` を付けたタグを指定します。モデルはイメージに含まれず、初回の推論時に取得します。
@@ -109,13 +111,15 @@ docker compose up -d --wait
 
 マイグレーション016では、同じ所有者の同一Blobを指す既存Assetを新しいAssetへ統合します。旧ファイル名は別名として残り、タグ・キャラクター・お気に入り・グループ・共有ACL・シリーズ所属は統合されます。以後の同一内容のアップロードも既存Assetへ統合されます。移行前に取得した画面URLのうち統合されたAssetを指すものは404になります。
 
+マイグレーション019では、Catalog・Transfer・Worker・SearchのDBロールにサービス別のパスワードを設定し、テーブル権限を `SELECT`・`INSERT`・`UPDATE`・`DELETE` に限定します。更新前に `python3 scripts/dev-init.py` を再実行して `.env` に不足分のパスワードを追加するか、同じ4つの環境変数を設定してください。
+
 移行に失敗した場合や、旧版でSQLを手動適用したDBを引き継ぐ場合は、[DBの状態確認・復旧手順](docs/development.md#dbマイグレーションと更新)を参照してください。適用済み番号の推測や、dirty状態の自動解除はしないでください。
 
 ## 公開環境の認証とデータ管理
 
 利用者向けの認証はOIDCのみです。OCMS独自のパスワード認証は提供していません。ローカル開発用ログインを外部へ公開しないでください。[Pocket IDの設定例](docs/development.md#pocket-id接続)を用意していますが、Pocket IDとの実接続は未検証です。BFFの再起動時には再ログインが必要で、複数BFF間のセッション共有には対応していません。
 
-ファイル削除は論理削除です。削除してもストレージの物理容量は解放されません。DB・ストレージのバックアップ機能も未実装のため、運用側でバックアップと復元の手順を用意してください。暗号鍵の世代更新は[鍵更新と回収](docs/development.md#鍵更新と回収)を参照してください。
+ファイル削除は論理削除です。Transferは未参照のBlobを削除予定へ移し、既定24時間の猶予後に再確認してS3の暗号文とCatalog・Media・Searchの関連行を回収します。猶予期間は `GC_GRACE_SECONDS` で変更できます。手動実行は `docker compose exec transfer ocms gc` です。DB・ストレージのバックアップ機能も未実装のため、運用側でバックアップと復元の手順を用意してください。暗号鍵の世代更新は[鍵更新と回収](docs/development.md#鍵更新と回収)を参照してください。
 
 停止する場合は次を実行します。名前付きボリュームは保持されます。
 

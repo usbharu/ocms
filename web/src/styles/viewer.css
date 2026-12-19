@@ -1,0 +1,318 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: feature cascade is reviewed as a whole. */
+/* Viewer: the dark light table ------------------------------------------ */
+.asset-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: var(--color-viewer-bg);
+  color: var(--color-viewer-ink);
+  color-scheme: dark;
+}
+
+.asset-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.asset-viewer::backdrop {
+  background: var(--color-viewer-bg);
+}
+
+.asset-viewer :focus-visible {
+  outline-color: var(--color-viewer-focus);
+}
+
+.asset-viewer .ui-button {
+  border-color: var(--color-viewer-rule);
+  background: var(--color-viewer-surface);
+  color: var(--color-viewer-ink);
+  min-width: var(--space-3xl);
+  min-height: var(--space-3xl);
+}
+
+.asset-viewer .ui-button:hover {
+  background: color-mix(
+    in oklab,
+    var(--color-viewer-ink) 10%,
+    var(--color-viewer-surface)
+  );
+}
+
+.asset-viewer a {
+  color: var(--color-viewer-focus);
+  font-size: var(--text-xs);
+  padding: var(--space-xs);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+.viewer-header {
+  position: relative;
+  z-index: var(--z-base);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: max(var(--space-sm), env(safe-area-inset-top))
+    max(var(--space-md), env(safe-area-inset-right)) var(--space-sm)
+    max(var(--space-md), env(safe-area-inset-left));
+}
+
+.viewer-header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.viewer-heading-text {
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-2xs) var(--space-sm);
+  border-left: 2px solid var(--color-viewer-focus);
+  background: transparent;
+}
+
+.viewer-header h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.viewer-header p {
+  margin-top: var(--space-2xs);
+  color: var(--color-viewer-muted);
+  font-size: var(--text-xs);
+}
+
+.viewer-header .ui-button {
+  font-size: var(--text-xl);
+  background: var(--color-viewer-surface);
+}
+
+.viewer-header .favorite-button {
+  position: relative;
+  top: auto;
+  right: auto;
+  flex-shrink: 0;
+  transform: none;
+  color: var(--color-viewer-muted);
+}
+
+.viewer-header .favorite-button[aria-pressed="true"] {
+  background: var(--color-viewer-surface);
+  color: var(--color-favorite);
+}
+
+.viewer-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.viewer-ambient-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.viewer-ambient {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.viewer-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.viewer-page-image,
+.pdf-canvas {
+  position: relative;
+  z-index: var(--z-base);
+}
+
+.viewer-content > img,
+.viewer-content > video,
+.viewer-page-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.viewer-content > video {
+  background: var(--color-viewer-bg);
+}
+
+.viewer-zoomable {
+  cursor: grab;
+}
+
+.viewer-zoomable:active {
+  cursor: grabbing;
+}
+
+.viewer-content > img,
+.pdf-page canvas,
+.viewer-page-image {
+  pointer-events: none;
+}
+
+.viewer-audio {
+  width: min(40rem, 90%);
+  text-align: center;
+}
+
+.viewer-audio > span {
+  display: block;
+  margin-bottom: var(--space-3xl);
+  color: var(--color-viewer-focus);
+  font-size: 6rem;
+}
+
+.viewer-audio audio {
+  width: 100%;
+}
+
+.viewer-footer {
+  position: relative;
+  z-index: var(--z-base);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md)
+    max(var(--space-xs), env(safe-area-inset-bottom));
+}
+
+.viewer-navigation,
+.viewer-zoom,
+.viewer-options {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: var(--space-3xs);
+  border-radius: var(--radius-control);
+  background: var(--color-viewer-surface);
+}
+
+.viewer-footer .ui-button[aria-pressed="true"] {
+  border-color: var(--color-viewer-focus);
+  background: color-mix(
+    in oklab,
+    var(--color-viewer-ink) 10%,
+    var(--color-viewer-surface)
+  );
+  color: var(--color-viewer-focus);
+}
+
+.viewer-footer a {
+  color: var(--color-viewer-focus);
+  font-size: var(--text-xs);
+}
+
+.viewer-hint {
+  width: 100%;
+  margin-top: var(--space-2xs);
+  color: var(--color-viewer-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.viewer-hint span {
+  display: inline-block;
+  padding: var(--space-3xs) var(--space-xs);
+  border-radius: var(--radius-control);
+  background: var(--color-viewer-surface);
+}
+
+.pdf-viewer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.pdf-page {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  width: 100%;
+}
+
+.pdf-message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: var(--z-raised);
+  max-width: min(90%, 30rem);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-control);
+  background: var(--color-viewer-surface);
+  color: var(--color-viewer-ink);
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.pdf-navigation {
+  position: relative;
+  z-index: var(--z-base);
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-xs);
+  border-radius: var(--radius-control);
+  background: var(--color-viewer-surface);
+  color: var(--color-viewer-ink);
+  font-size: var(--text-xs);
+}
+
+.viewer-error {
+  width: fit-content;
+  margin: 0 auto;
+  padding: var(--space-3xs) var(--space-xs);
+  border-radius: var(--radius-control);
+  background: var(--color-viewer-surface);
+  color: var(--color-viewer-danger);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.audio-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xl);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.audio-preview > span:first-child {
+  font-size: var(--space-3xl);
+}

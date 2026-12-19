@@ -12,7 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,9 +46,22 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
+
+// toolEnvironment passes only the variables external processors need so
+// untrusted media tools never inherit service credentials.
+func toolEnvironment() []string {
+	env := []string{"OMP_NUM_THREADS=1"}
+	for _, name := range []string{"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
 func command(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), "OMP_NUM_THREADS=1")
+	cmd.Env = toolEnvironment()
 	var out, diagnostic cappedOutput
 	cmd.Stdout = &out
 	cmd.Stderr = &diagnostic
@@ -82,7 +95,7 @@ func ffmpegAt(ctx context.Context, input, output, seek string, args ...string) e
 	return err
 }
 func (s *Service) download(ctx context.Context, j contracts.Job, dir string) (string, error) {
-	return downloadFile(ctx, s.Transfer+"/internal/blobs/"+j.BlobID+"/content", filepath.Join(dir, "source"))
+	return downloadFile(ctx, platform.URLPath(s.Transfer, "internal", "blobs", j.BlobID, "content"), filepath.Join(dir, "source"))
 }
 
 func downloadFile(ctx context.Context, url, file string) (string, error) {
@@ -96,6 +109,7 @@ func downloadFile(ctx context.Context, url, file string) (string, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return "", processingError("SOURCE_UNAVAILABLE")
 	}
 	out, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -119,7 +133,7 @@ func (s *Service) sourceType(ctx context.Context, blob string) (string, error) {
 	var out struct {
 		MIME string `json:"mime_type"`
 	}
-	err := platform.Call(ctx, "GET", s.Catalog+"/internal/blobs/"+blob+"/info", "", nil, &out)
+	err := platform.Call(ctx, "GET", platform.URLPath(s.Catalog, "internal", "blobs", blob, "info"), "", nil, &out)
 	return out.MIME, err
 }
 func (s *Service) storeOutput(ctx context.Context, j contracts.Job, path, profile, mime string) error {
@@ -135,7 +149,7 @@ func (s *Service) storeOutput(ctx context.Context, j contracts.Job, path, profil
 	if stat.Size() > maxWorkBytes {
 		return processingError("OUTPUT_TOO_LARGE")
 	}
-	req, err := platform.Request(ctx, "POST", s.Transfer+"/internal/blobs/"+j.BlobID+"/derivatives?profile="+profile, file)
+	req, err := platform.Request(ctx, "POST", platform.URLPath(s.Transfer, "internal", "blobs", j.BlobID, "derivatives")+"?profile="+url.QueryEscape(profile), file)
 	if err != nil {
 		return err
 	}
@@ -147,6 +161,7 @@ func (s *Service) storeOutput(ctx context.Context, j contracts.Job, path, profil
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return processingError("DERIVATIVE_STORE_FAILED")
 	}
 	var out struct {
@@ -219,11 +234,10 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 	header := make([]byte, 512)
 	n, _ := source.Read(header)
 	source.Close()
-	detected := http.DetectContentType(header[:n])
-	if strings.HasPrefix(mime, "image/") && !strings.HasPrefix(detected, "image/") {
-		return processingError("MIME_MISMATCH")
+	if !contracts.ValidMediaMIME(mime) {
+		return processingError("MEDIA_UNSUPPORTED")
 	}
-	if mime == "application/pdf" && !bytes.HasPrefix(header[:n], []byte("%PDF-")) {
+	if !contracts.ValidMediaMagic(mime, header[:n]) {
 		return processingError("MIME_MISMATCH")
 	}
 	index := contracts.Index{BlobID: j.BlobID}
@@ -270,6 +284,9 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 			if e != nil {
 				return e
 			}
+			for _, path := range []string{frame, display, out} {
+				_ = os.Remove(path)
+			}
 			if text != "" {
 				index.Passages = append(index.Passages, contracts.Passage{Kind: "ocr", Content: text})
 			}
@@ -293,11 +310,13 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 					if err = s.storeOutput(ctx, j, out, "video.mp4-v1", "video/mp4"); err != nil {
 						return err
 					}
+					_ = os.Remove(out)
 				}
 				h, e := hashImage(ctx, frame)
 				if e != nil {
 					return e
 				}
+				_ = os.Remove(frame)
 				ms := int64(n * 5000)
 				index.Hashes = append(index.Hashes, contracts.Hash{Kind: "video_frame", Ordinal: n, Frame: &ms, Hash: h})
 			}
@@ -309,6 +328,7 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 			if err = s.storeOutput(ctx, j, out, "audio.opus-v1", "audio/ogg"); err != nil {
 				return err
 			}
+			_ = os.Remove(out)
 		default:
 			return processingError("MEDIA_UNSUPPORTED")
 		}
@@ -326,7 +346,7 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 	if err != nil {
 		return err
 	}
-	return platform.Call(ctx, "POST", s.Search+"/internal/index", "", index, nil)
+	return s.storeIndex(ctx, index)
 }
 func (s *Service) imageOCR(ctx context.Context, path string) (string, error) {
 	if !s.ImageOCREnabled {
@@ -381,6 +401,7 @@ func (s *Service) processPDF(ctx context.Context, j contracts.Job, input, dir st
 	if _, err = command(ctx, "pdftotext", input, textPath); err != nil {
 		return err
 	}
+	defer os.Remove(textPath)
 	textFile, err := os.Open(textPath)
 	if err != nil {
 		return err
@@ -471,6 +492,9 @@ func (s *Service) processPDFPage(ctx context.Context, j contracts.Job, dir strin
 	var result pdfPageResult
 	imagePath := filepath.Join(dir, fmt.Sprintf("preview-%d.png", page.number))
 	display := filepath.Join(dir, fmt.Sprintf("display-%d.webp", page.number))
+	defer os.Remove(page.rendered)
+	defer os.Remove(imagePath)
+	defer os.Remove(display)
 	if err := previewAndThumbnail(ctx, page.rendered, imagePath, display, false); err != nil {
 		return result, err
 	}
@@ -499,12 +523,6 @@ func (s *Service) processPDFPage(ctx context.Context, j contracts.Job, dir strin
 	}
 	if content != "" {
 		result.passage = &contracts.Passage{Kind: kind, Ordinal: number - 1, Page: &number, Content: content}
-	}
-	if err = os.Remove(imagePath); err != nil {
-		return result, err
-	}
-	if err = os.Remove(display); err != nil {
-		return result, err
 	}
 	return result, nil
 }
@@ -578,6 +596,7 @@ func (s *Service) audioAnalysis(ctx context.Context, input, dir string, index *c
 			return err
 		}
 		data, err := os.ReadFile(path)
+		_ = os.Remove(path)
 		if err != nil {
 			return err
 		}

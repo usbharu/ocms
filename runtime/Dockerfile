@@ -2,14 +2,13 @@ FROM python:3.12-slim-bookworm
 ARG RUNTIME_VARIANT=cpu
 RUN apt-get update && apt-get install -y --no-install-recommends libsndfile1 libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY runtime/requirements.txt .
+COPY runtime/requirements.txt runtime/requirements-ort-cpu.txt runtime/requirements-ort-cuda.txt ./
 RUN set -eu; \
     case "$RUNTIME_VARIANT" in \
-      cpu) ort_package=onnxruntime==1.23.2 ;; \
-      cuda) ort_package='onnxruntime-gpu[cuda,cudnn]==1.23.2' ;; \
+      cpu|cuda) ;; \
       *) echo 'RUNTIME_VARIANT must be cpu or cuda' >&2; exit 1 ;; \
     esac; \
-    pip install --no-cache-dir -r requirements.txt "$ort_package"; \
+    pip install --no-cache-dir -r requirements.txt -r "requirements-ort-$RUNTIME_VARIANT.txt"; \
     pip check
 LABEL dev.ocms.runtime.variant=$RUNTIME_VARIANT
 RUN useradd -u 10001 -m app && mkdir /models && chown app /models

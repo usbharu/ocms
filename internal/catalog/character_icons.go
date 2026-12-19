@@ -24,7 +24,7 @@ const validStoredIcon = `NOT EXISTS (
 const characterIconOrder = `(v.character_count=1) DESC,v.character_count ASC,v.created_at DESC,v.id DESC`
 
 const ensureCharacterIconsSQL = `WITH visible AS MATERIALIZED (
- SELECT DISTINCT a.id::text AS id,t.name,a.created_at,a.mime_type,cardinality(a.characters) AS character_count
+ SELECT DISTINCT a.id AS id,t.name,a.created_at,a.mime_type,cardinality(a.characters) AS character_count
  FROM catalog.display_assets a CROSS JOIN LATERAL unnest(a.characters) t(name)
  WHERE ` + displayed + ` AND btrim(t.name)<>'' AND ($2='' OR t.name=$2)
 ), needs AS MATERIALIZED (
@@ -37,7 +37,7 @@ const ensureCharacterIconsSQL = `WITH visible AS MATERIALIZED (
    AND EXISTS (SELECT 1 FROM catalog.asset_characters ac WHERE ac.asset_id=ci.asset_id AND ac.name=ci.name)
  )
 ), candidates AS MATERIALIZED (
- SELECT DISTINCT ON (v.name) v.name,v.id::uuid AS asset_id
+ SELECT DISTINCT ON (v.name) v.name,v.id AS asset_id
  FROM visible v JOIN needs n ON n.name=v.name
  WHERE v.mime_type LIKE 'image/%'
  ORDER BY v.name,` + characterIconOrder + `
@@ -48,19 +48,19 @@ ON CONFLICT(name) DO UPDATE SET asset_id=EXCLUDED.asset_id,updated_at=now()
 WHERE ` + validStoredIcon
 
 const resolveCharacterIconSQL = `WITH visible AS MATERIALIZED (
- SELECT DISTINCT a.id::text AS id,t.name,a.created_at,a.mime_type,cardinality(a.characters) AS character_count
+ SELECT DISTINCT a.id AS id,t.name,a.created_at,a.mime_type,cardinality(a.characters) AS character_count
  FROM catalog.display_assets a CROSS JOIN LATERAL unnest(a.characters) t(name)
  WHERE ` + displayed + ` AND btrim(t.name)<>'' AND t.name=$2
 ), stored AS MATERIALIZED (
  SELECT v.id AS asset_id
- FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id::text=v.id
+ FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id=v.id
 ), fallback AS MATERIALIZED (
  SELECT v.id AS asset_id FROM visible v
  WHERE v.mime_type LIKE 'image/%'
  ORDER BY ` + characterIconOrder + `
  LIMIT 1
 )
-SELECT COALESCE((SELECT asset_id FROM stored),(SELECT asset_id FROM fallback),'')`
+SELECT COALESCE((SELECT asset_id::text FROM stored),(SELECT asset_id::text FROM fallback),'')`
 
 func ensureCharacterIcons(ctx context.Context, tx pgx.Tx, principal, name string) error {
 	_, err := tx.Exec(ctx, ensureCharacterIconsSQL, principal, name)

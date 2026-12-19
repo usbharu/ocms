@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"ocms/internal/contracts"
+	"ocms/internal/platform"
 )
 
 func resizeAnalysisImage(ctx context.Context, input, output string) error {
@@ -71,7 +72,7 @@ func (s *Service) analysisImage(ctx context.Context, j contracts.Job, dir string
 	if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	path, err = downloadFile(ctx, s.Transfer+"/internal/blobs/"+j.BlobID+"/content?rendition="+url.QueryEscape(blob), path)
+	path, err = downloadFile(ctx, platform.URLPath(s.Transfer, "internal", "blobs", j.BlobID, "content")+"?rendition="+url.QueryEscape(blob), path)
 	if err != nil {
 		return "", err
 	}

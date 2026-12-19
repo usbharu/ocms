@@ -1,0 +1,21 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: feature cascade is reviewed as a whole. */
+/* Coarse pointers get a 44px hit area without changing the visible control. */
+@media (pointer: coarse) {
+  .ui-button,
+  .favorite-button,
+  .tag-list button {
+    position: relative;
+  }
+
+  .rating-filter label,
+  .asset-groups label {
+    min-height: 44px;
+  }
+
+  .ui-button::after,
+  .favorite-button::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-2xs));
+  }
+}

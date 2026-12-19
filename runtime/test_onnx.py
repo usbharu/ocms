@@ -1,5 +1,8 @@
 """Backend contract tests; real pinned-model verification is a separate command."""
+import asyncio
+import os
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import numpy as np
@@ -74,6 +77,97 @@ class WhisperContractTest(unittest.TestCase):
         self.assertEqual(next_cache['past_key_values.0.decoder.key'].shape[2], 2)
 
 class RuntimeAPITest(unittest.TestCase):
+
+    def test_validation_response_does_not_echo_input(self):
+        import asyncio
+        import server
+        result = asyncio.run(server.invalid_request(None, None))
+        self.assertEqual(result.status_code, 422)
+        self.assertEqual(result.body, b'{"error":"INVALID_REQUEST"}')
+        self.assertTrue(asyncio.iscoroutinefunction(server.health))
+
+    def test_decode_image_enforces_pixel_limit(self):
+        import base64
+        import io
+        from PIL import Image
+        import server
+        buffer = io.BytesIO()
+        Image.new('1', (4097, 4097)).save(buffer, format='PNG')
+        with self.assertRaises(ValueError):
+            server.decode_image(base64.b64encode(buffer.getvalue()).decode())
+        small = io.BytesIO()
+        Image.new('RGB', (2, 2), 'red').save(small, format='PNG')
+        decoded = server.decode_image(base64.b64encode(small.getvalue()).decode())
+        self.assertEqual(decoded.size, (2, 2))
+
+    def test_tag_and_faces_release_memory_after_inference(self):
+        import base64
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from PIL import Image
+        import server
+        buffer = io.BytesIO()
+        Image.new('RGB', (2, 2), 'red').save(buffer, format='PNG')
+        encoded = base64.b64encode(buffer.getvalue()).decode()
+        item = server.Input(kind='image', data=encoded)
+        with patch.dict(os.environ, {'INTERNAL_TOKEN': 'a' * 32}), \
+                patch.object(server, 'face_detector', SimpleNamespace(predict=lambda image: [])), \
+                patch.object(server, 'tagger', SimpleNamespace(predict=lambda image: {'rating': 'general', 'tags': [], 'characters': []})), \
+                patch.object(server, 'release_memory') as release:
+            server.faces(item, x_service_token='a' * 32)
+            server.tag(item, x_service_token='a' * 32)
+            self.assertEqual(release.call_count, 2)
+
+    def test_asgi_security_rejects_auth_and_oversized_body_before_parsing(self):
+        from fastapi import FastAPI, Request
+        from fastapi.testclient import TestClient
+        import server
+        test_app = FastAPI()
+
+        @test_app.post('/encode')
+        async def encode(request: Request):
+            await request.body()
+            return {'ok': True}
+
+        @test_app.get('/healthz')
+        def healthz():
+            return {'ok': True}
+
+        test_app.add_middleware(server.RuntimeSecurity)
+        with patch.dict(os.environ, {'INTERNAL_TOKEN': 'a' * 32, 'RUNTIME_MAX_BODY_BYTES': '16'}):
+            with TestClient(test_app) as client:
+                self.assertEqual(client.get('/healthz').status_code, 200)
+                self.assertEqual(client.post('/encode', content=b'{}').status_code, 401)
+                self.assertEqual(client.post('/encode', content=b'x' * 17,
+                                             headers={'X-Service-Token': 'a' * 32}).status_code, 413)
+                streamed = client.post('/encode', content=iter([b'1234567890', b'1234567890']),
+                                       headers={'X-Service-Token': 'a' * 32})
+                self.assertEqual(streamed.status_code, 413)
+                self.assertEqual(client.post('/encode', content=b'{}',
+                                             headers={'X-Service-Token': 'a' * 32}).status_code, 200)
+
+    def test_busy_inference_returns_503_without_waiting(self):
+        from fastapi import HTTPException
+        import server
+        cases = [
+            ('embedding_lock', server.encode, server.Input(kind='text', text='x'), 'EMBEDDING_BUSY'),
+            ('whisper_lock', server.transcribe, server.Input(kind='audio'), 'TRANSCRIPTION_BUSY'),
+            ('face_lock', server.faces, server.Input(kind='image'), 'FACE_DETECTION_BUSY'),
+            ('tag_lock', server.tag, server.Input(kind='image'), 'TAGGING_BUSY'),
+        ]
+        with patch.dict(os.environ, {'INTERNAL_TOKEN': 'a' * 32}):
+            for lock_name, route, item, code in cases:
+                lock = getattr(server, lock_name)
+                lock.acquire()
+                try:
+                    with self.assertRaises(HTTPException) as caught:
+                        route(item, x_service_token='a' * 32)
+                    self.assertEqual(caught.exception.status_code, 503)
+                    self.assertEqual(caught.exception.detail, code)
+                finally:
+                    lock.release()
+
     def test_authorization_rejects_every_inference_route_before_loading_models(self):
         import os
         from unittest.mock import patch
@@ -98,7 +192,7 @@ class RuntimeAPITest(unittest.TestCase):
             result = server.encode(server.Input(kind='text', text='synthetic', query=True), x_service_token='a' * 32)
         self.assertEqual(calls, [('text', 'task: search result | query: synthetic')])
         self.assertEqual(result['model_revision'], '914f7f89142e33e77833254d9c9b90c3cef7303b')
-        self.assertEqual(server.health()['inference_backend'], 'onnxruntime')
+        self.assertEqual(asyncio.run(server.health())['inference_backend'], 'onnxruntime')
 
 
 if __name__ == '__main__':

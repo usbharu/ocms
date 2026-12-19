@@ -57,7 +57,7 @@ func TestContentRatingsDatabase(t *testing.T) {
 		exec(`DELETE FROM catalog.asset_originals WHERE asset_id=ANY($1::uuid[])`, ids)
 		exec(`DELETE FROM catalog.assets WHERE id=ANY($1::uuid[])`, ids)
 		exec(`DELETE FROM catalog.principals WHERE id=ANY($1::uuid[])`, []string{owner, other, third, fourth})
-		for _, table := range []string{"wd14_results", "wd14_character_results", "wd14_rating_results"} {
+		for _, table := range []string{"tag_results", "character_results", "rating_results"} {
 			exec(`DELETE FROM catalog.`+table+` WHERE blob_id=$1`, blob)
 		}
 	}()
@@ -122,7 +122,7 @@ func TestContentRatingsDatabase(t *testing.T) {
 	}
 	c := newAsset(third)
 	exec(`INSERT INTO catalog.grants(asset_id,principal_id,permission) VALUES($1,$2,'read')`, c, owner)
-	call("POST", "/internal/blobs/"+blob+"/state", "", map[string]string{"status": "ready"}, 204)
+	call("POST", "/internal/blobs/"+blob+"/processing-state", "", contracts.BlobProcessingState{Revision: 1, Status: "ready"}, 204)
 	if rating(c, owner) != "explicit" {
 		t.Fatal("cached inference not applied")
 	}
@@ -164,7 +164,7 @@ func TestContentRatingsDatabase(t *testing.T) {
 		}
 	}
 	// Manual editing and first automatic application serialize on the Asset.
-	exec(`UPDATE catalog.assets SET wd14_rated=false,rating_manual=false,rating='unrated' WHERE id=$1`, c)
+	exec(`UPDATE catalog.assets SET rated=false,rating_manual=false,rating='unrated' WHERE id=$1`, c)
 	var wg sync.WaitGroup
 	errors := make(chan error, 2)
 	wg.Add(2)

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { apiRequest } from '../../lib/api';
 
 export type GroupOption = { group_id: string; name: string; builtin?: boolean };
 
@@ -37,10 +38,10 @@ export function GroupScopeSelect({
       return;
     }
     let active = true;
-    void fetch('/api/v1/groups', { cache: 'no-store' })
-      .then((response) => (response.ok ? response.json() : { groups: [] }))
-      .then((data: { groups?: GroupOption[] }) => {
-        if (active) setGroups(data.groups ?? []);
+    void apiRequest('/api/v1/groups')
+      .then((data) => {
+        if (active)
+          setGroups((data as { groups?: GroupOption[] }).groups ?? []);
       })
       .catch(() => {
         if (active) setGroups([]);

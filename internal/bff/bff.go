@@ -31,11 +31,25 @@ type flow struct {
 	ReturnTo        string
 	Expiry          time.Time
 }
+
+const (
+	defaultMaxSessions   = 10000
+	defaultMaxFlows      = 2048
+	defaultMaxPrincipals = 10000
+	cleanupInterval      = time.Minute
+)
+
 type Service struct {
-	mu              sync.Mutex
+	mu              sync.RWMutex
 	sessions        map[string]session
 	flows           map[string]flow
 	principals      map[string]string
+	maxSessions     int
+	maxFlows        int
+	maxPrincipals   int
+	lastCleanup     time.Time
+	proxyMu         sync.Mutex
+	proxies         map[string]*httputil.ReverseProxy
 	lookupPrincipal func(context.Context, string, string) (string, error)
 	oauth           oauth2.Config
 	verifier        *oidc.IDTokenVerifier
@@ -43,6 +57,35 @@ type Service struct {
 	corsOrigins     map[string]struct{}
 	origin          string
 	secure, dev     bool
+}
+
+func (s *Service) limits() (int, int, int) {
+	sessions, flows, principals := s.maxSessions, s.maxFlows, s.maxPrincipals
+	if sessions < 1 {
+		sessions = defaultMaxSessions
+	}
+	if flows < 1 {
+		flows = defaultMaxFlows
+	}
+	if principals < 1 {
+		principals = defaultMaxPrincipals
+	}
+	return sessions, flows, principals
+}
+
+func (s *Service) startCleanup(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(cleanupInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				s.cleanupAt(now)
+			}
+		}
+	}()
 }
 
 func token() string { return base64.RawURLEncoding.EncodeToString(cryptostore.Random(32)) }
@@ -56,12 +99,13 @@ func New(ctx context.Context) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{sessions: map[string]session{}, flows: map[string]flow{}, principals: map[string]string{}, corsOrigins: corsOrigins, origin: origin, secure: u.Scheme == "https", dev: platform.Env("AUTH_MODE", "oidc") == "development"}
+	s := &Service{sessions: map[string]session{}, flows: map[string]flow{}, principals: map[string]string{}, maxSessions: defaultMaxSessions, maxFlows: defaultMaxFlows, maxPrincipals: defaultMaxPrincipals, corsOrigins: corsOrigins, origin: origin, secure: u.Scheme == "https", dev: platform.Env("AUTH_MODE", "oidc") == "development"}
 	s.lookupPrincipal = s.catalogPrincipal
 	if s.dev {
 		if u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
 			return nil, errors.New("development auth requires localhost public URL")
 		}
+		s.startCleanup(ctx)
 		return s, nil
 	}
 	if os.Getenv("AUTH_MODE") != "" && os.Getenv("AUTH_MODE") != "oidc" {
@@ -84,6 +128,7 @@ func New(ctx context.Context) (*Service, error) {
 		}
 		s.bearer = &oidcBearerVerifier{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}
 	}
+	s.startCleanup(ctx)
 	return s, nil
 }
 
@@ -102,12 +147,12 @@ func (s *Service) catalogPrincipal(ctx context.Context, issuer, subject string) 
 
 func (s *Service) principalFor(ctx context.Context, issuer, subject string) (string, error) {
 	key := issuer + "\x00" + subject
-	s.mu.Lock()
-	if id, ok := s.principals[key]; ok {
-		s.mu.Unlock()
+	s.mu.RLock()
+	id, ok := s.principals[key]
+	s.mu.RUnlock()
+	if ok {
 		return id, nil
 	}
-	s.mu.Unlock()
 	lookup := s.lookupPrincipal
 	if lookup == nil {
 		lookup = s.catalogPrincipal
@@ -120,6 +165,13 @@ func (s *Service) principalFor(ctx context.Context, issuer, subject string) (str
 	if s.principals == nil {
 		s.principals = map[string]string{}
 	}
+	_, _, maxPrincipals := s.limits()
+	if len(s.principals) >= maxPrincipals {
+		for old := range s.principals {
+			delete(s.principals, old)
+			break
+		}
+	}
 	s.principals[key] = id
 	s.mu.Unlock()
 	return id, nil
@@ -127,8 +179,7 @@ func (s *Service) principalFor(ctx context.Context, issuer, subject string) (str
 func (s *Service) cookie(w http.ResponseWriter, name, value string, max int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode, MaxAge: max})
 }
-func (s *Service) cleanup() {
-	now := time.Now()
+func (s *Service) cleanupLocked(now time.Time) {
 	for k, v := range s.sessions {
 		if now.After(v.Expiry) {
 			delete(s.sessions, k)
@@ -139,7 +190,21 @@ func (s *Service) cleanup() {
 			delete(s.flows, k)
 		}
 	}
+	s.lastCleanup = now
 }
+
+func (s *Service) cleanupAt(now time.Time) {
+	s.mu.Lock()
+	s.cleanupLocked(now)
+	s.mu.Unlock()
+}
+
+func (s *Service) maybeCleanupLocked(now time.Time) {
+	if s.lastCleanup.IsZero() || now.Sub(s.lastCleanup) >= cleanupInterval {
+		s.cleanupLocked(now)
+	}
+}
+
 func (s *Service) loginSession(w http.ResponseWriter, r *http.Request, issuer, sub, returnTo string) {
 	principal, err := s.principalFor(r.Context(), issuer, sub)
 	if err != nil {
@@ -147,9 +212,19 @@ func (s *Service) loginSession(w http.ResponseWriter, r *http.Request, issuer, s
 		return
 	}
 	value := token()
+	now := time.Now()
 	s.mu.Lock()
-	s.cleanup()
-	s.sessions[value] = session{Principal: principal, CSRF: token(), Expiry: time.Now().Add(12 * time.Hour)}
+	if s.sessions == nil {
+		s.sessions = map[string]session{}
+	}
+	maxSessions, _, _ := s.limits()
+	s.maybeCleanupLocked(now)
+	if len(s.sessions) >= maxSessions {
+		s.mu.Unlock()
+		platform.Error(w, 429, "AUTH_BUSY")
+		return
+	}
+	s.sessions[value] = session{Principal: principal, CSRF: token(), Expiry: now.Add(12 * time.Hour)}
 	s.mu.Unlock()
 	s.cookie(w, "ocms_session", value, 43200)
 	platform.Audit(r.Context(), "auth.login", principal, "")
@@ -192,9 +267,19 @@ func (s *Service) Handler(assets fs.FS) http.Handler {
 			return
 		}
 		state, nonce, verifier := token(), token(), oauth2.GenerateVerifier()
+		now := time.Now()
 		s.mu.Lock()
-		s.cleanup()
-		s.flows[state] = flow{Nonce: nonce, Verifier: verifier, ReturnTo: target, Expiry: time.Now().Add(5 * time.Minute)}
+		if s.flows == nil {
+			s.flows = map[string]flow{}
+		}
+		_, maxFlows, _ := s.limits()
+		s.maybeCleanupLocked(now)
+		if len(s.flows) >= maxFlows {
+			s.mu.Unlock()
+			platform.Error(w, 429, "AUTH_BUSY")
+			return
+		}
+		s.flows[state] = flow{Nonce: nonce, Verifier: verifier, ReturnTo: target, Expiry: now.Add(5 * time.Minute)}
 		s.mu.Unlock()
 		s.cookie(w, "ocms_state", state, 300)
 		http.Redirect(w, r, s.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), 302)
@@ -343,9 +428,9 @@ func (s *Service) auth(next http.Handler) http.Handler {
 			platform.Error(w, 401, "AUTH_REQUIRED")
 			return
 		}
-		s.mu.Lock()
+		s.mu.RLock()
 		sess, ok := s.sessions[c.Value]
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		if !ok || time.Now().After(sess.Expiry) {
 			platform.Error(w, 401, "AUTH_REQUIRED")
 			return
@@ -373,6 +458,68 @@ func (s *Service) auth(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+type proxyStateKey struct{}
+type proxyState struct{ cacheable bool }
+
+type cacheAwareWriter struct {
+	http.ResponseWriter
+	state *proxyState
+}
+
+func (w *cacheAwareWriter) WriteHeader(status int) {
+	if w.state.cacheable {
+		w.ResponseWriter.Header().Set("Cache-Control", "private, no-cache")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (s *Service) proxyFor(upstream string) (*httputil.ReverseProxy, error) {
+	target, err := url.Parse(upstream)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return nil, errors.New("invalid upstream")
+	}
+	s.proxyMu.Lock()
+	defer s.proxyMu.Unlock()
+	if s.proxies == nil {
+		s.proxies = map[string]*httputil.ReverseProxy{}
+	}
+	if proxy := s.proxies[upstream]; proxy != nil {
+		return proxy, nil
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = platform.Client.Transport
+	original := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		original(req)
+		req.Header.Set("X-Service-Token", os.Getenv("INTERNAL_TOKEN"))
+		req.Header.Del("X-CSRF-Token")
+	}
+	proxy.ModifyResponse = func(response *http.Response) error {
+		state, _ := response.Request.Context().Value(proxyStateKey{}).(*proxyState)
+		if state == nil {
+			return nil
+		}
+		path := response.Request.URL.Path
+		method := response.Request.Method
+		// ReverseProxy adds upstream headers to the default no-store header.
+		// Only successful media responses may replace that default.
+		if strings.HasPrefix(path, "/api/v1/assets/") && (strings.HasSuffix(path, "/content") || strings.HasSuffix(path, "/preview")) &&
+			(method == "GET" || method == "HEAD") &&
+			(response.StatusCode == 200 || response.StatusCode == 206 || response.StatusCode == 304) &&
+			response.Header.Get("Cache-Control") == "private, no-cache" {
+			state.cacheable = true
+			response.Header.Add("Vary", "Cookie")
+		} else {
+			response.Header.Del("Cache-Control")
+		}
+		return nil
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { platform.Error(w, 503, "SERVICE_UNAVAILABLE") }
+	s.proxies[upstream] = proxy
+	return proxy, nil
+}
+
 func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	upstream := os.Getenv("CATALOG_URL")
@@ -388,35 +535,14 @@ func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 404, "NOT_FOUND")
 		return
 	}
-	target, err := url.Parse(upstream)
+	proxy, err := s.proxyFor(upstream)
 	if err != nil {
 		platform.Error(w, 503, "SERVICE_UNAVAILABLE")
 		return
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = platform.Client.Transport
-	original := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		original(req)
-		req.Header.Set("X-Service-Token", os.Getenv("INTERNAL_TOKEN"))
-		req.Header.Del("X-CSRF-Token")
-	}
-	proxy.ModifyResponse = func(response *http.Response) error {
-		// ReverseProxy adds upstream headers to the default no-store header.
-		// Only successful media responses may replace that default.
-		if strings.HasPrefix(path, "/api/v1/assets/") && (strings.HasSuffix(path, "/content") || strings.HasSuffix(path, "/preview")) &&
-			(r.Method == "GET" || r.Method == "HEAD") &&
-			(response.StatusCode == 200 || response.StatusCode == 206 || response.StatusCode == 304) &&
-			response.Header.Get("Cache-Control") == "private, no-cache" {
-			w.Header().Del("Cache-Control")
-			response.Header.Add("Vary", "Cookie")
-		} else {
-			response.Header.Del("Cache-Control")
-		}
-		return nil
-	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { platform.Error(w, 503, "SERVICE_UNAVAILABLE") }
-	proxy.ServeHTTP(w, r)
+	state := &proxyState{}
+	r = r.WithContext(context.WithValue(r.Context(), proxyStateKey{}, state))
+	proxy.ServeHTTP(&cacheAwareWriter{ResponseWriter: w, state: state}, r)
 }
 
 // SessionDigest is suitable for future shared session storage without persisting cookies.

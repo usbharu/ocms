@@ -38,7 +38,7 @@
 
 ### 1.2 対象外
 
-E2EE、DRM、HLS/ABR（回線速度に応じた自動ビットレート切替）、専用監査DB、KMS/Vault、S3/DB/ネットワークなどのインフラ設計、第三者に対する改ざん証明は実装しない。ブラウザからの途中再開可能なアップロードは初期版では対象外とする。
+E2EE、DRM、HLS/ABR（回線速度に応じた自動ビットレート切替）、専用監査DB、KMS/Vault、S3/DB/ネットワークなどのインフラ設計、第三者に対する改ざん証明は実装しない。ブラウザからの分割アップロードは、同じ画面内の再試行で受信済み部分を再利用する。再読み込み後の自動復元は対象外とする。
 
 ## 2. 採用技術
 
@@ -54,9 +54,9 @@ E2EE、DRM、HLS/ABR（回線速度に応じた自動ビットレート切替）
 | DEKラップ | AES-256-GCM（32バイトの鍵素材のラップ用途のみ） |
 | 完全一致検出 | SHA-256 |
 | 知覚類似 | pHash、動画のフレーム列、Chromaprint等の音響フィンガープリント |
-| 再エンコード・解析 | FFmpeg/FFprobe、画像ライブラリ、PDFテキスト抽出、OCR、ASR（後二者の具体製品は未選定） |
+| 再エンコード・解析 | FFmpeg/FFprobe、Pillow、Poppler、Tesseract OCR、Chromaprint、Whisper tiny ONNX Runtime |
 | 意味検索モデル | `google/embeddinggemma-2`（768次元） |
-| モデル実行 | 推論専用コンポーネント（当面Python + sentence-transformersを想定） |
+| モデル実行 | 推論専用コンポーネント（Python + ONNX Runtime。CPU実行を既定とする） |
 | 非同期処理 | PostgreSQLベースのJob Queue / Transactional Outbox |
 | 可観測性 | OpenTelemetry、OTLP、構造化ログ |
 
@@ -149,13 +149,13 @@ erDiagram
 
 | Schema | 主なテーブル | 所有 |
 |---|---|---|
-| `catalog` | `principals`, `assets`, `asset_originals`, `grants`, `upload_sessions`, `outbox_events`, `asset_characters`, `character_icons`, `wd14_results`, `wd14_character_results`, `wd14_rating_results`, `asset_favorites`, `content_groups`, `asset_groups`, `default_group_exclusions` | Catalog |
+| `catalog` | `principals`, `assets`, `asset_originals`, `grants`, `upload_sessions`, `outbox_events`, `asset_characters`, `character_icons`, `tag_results`, `character_results`, `rating_results`, `asset_favorites`, `content_groups`, `asset_groups`, `default_group_exclusions` | Catalog |
 | `storage` | `blobs`, `upload_objects`, `upload_parts` | Transfer |
 | `media` | `renditions`, `processing_jobs` | Media Worker |
 | `search` | `passages`, `perceptual_hashes`, `audio_fingerprints`, `embeddings`, `recommendation_cache`, `recommendation_sessions`, `recommendation_history` | Search |
 | `public` | `schema_migrations` | DB移行管理者（golang-migrate） |
 
-推論結果のテーブル・列名は、CL Tagger v2への移行後も既存の`wd14_*`を内部識別子として維持する。
+推論結果のテーブルは `catalog.tag_results`・`catalog.character_results`・`catalog.rating_results`、Asset列は `tagged`・`characters_tagged`・`rated` とし、マイグレーション022で旧 `wd14_*` 名から改名する。
 
 ### 4.3 主要DDL（設計ベースライン）
 
@@ -188,7 +188,7 @@ CREATE TABLE catalog.assets (
     rating TEXT NOT NULL DEFAULT 'unrated'
       CHECK (rating IN ('unrated','general','sensitive','questionable','explicit')),
     rating_manual BOOLEAN NOT NULL DEFAULT false,
-    wd14_rated BOOLEAN NOT NULL DEFAULT false,
+    rated BOOLEAN NOT NULL DEFAULT false,
     metadata JSONB NOT NULL DEFAULT '{}',
     status TEXT NOT NULL CHECK
       (status IN ('pending','uploading','stored','processing','ready','failed','deleted')),
@@ -379,7 +379,7 @@ CREATE INDEX idx_embeddings_blob ON search.embeddings(blob_id);
 
 ### 4.5 DBマイグレーション
 
-- `migrate` はgolang-migrate v4.19.1を呼び出す起動前の保守プロセスとする。番号順の適用、排他ロック、`public.schema_migrations` のバージョン・dirty状態の管理は同ツールが担う。
+- `migrate` はgolang-migrate v4.20.1を呼び出す起動前の保守プロセスとする。番号順の適用、排他ロック、`public.schema_migrations` のバージョン・dirty状態の管理は同ツールが担う。
 - SQLはアプリ共通イメージの `/app/migrations` に `NNN_name.up.sql` として同梱する。ファイルごとに `BEGIN` / `COMMIT` で原子性を保ち、適用済みSQLの変更は新規マイグレーションで行う。
 - 新規DBも既存DBも未適用分だけを実行する。履歴のない既存DBは自動推測せず、管理者が適用済み番号を一度だけ `baseline` で宣言する。SQLを再実行せず、既存データを保持する。
 - Catalogと検証用OIDC BFFは `migrate` の正常終了を起動条件にする。他のGoサービスはCatalogへの依存を経由して待つ。既存プロセスは更新前に停止する。失敗時はアプリを起動せず、dirty状態の確認・修復後に管理者が `force` で履歴を訂正して再実行する。
@@ -647,15 +647,15 @@ Workerは派生画像を `GET /internal/blobs/{sourceBlobId}/content?rendition={
 - メディア解析完了後、画像・動画・PDFに `tags.generate` Jobを作成する。音声は対象外とする。リース・期限・最大4回の再試行を既存Jobと共有する。
 - Runtimeは `cella110n/cl_tagger_v2` の `v2_00`（リビジョン `b57909b8e9c63f71e208a26473e7aabdf45ed6b6`）をCPUで実行し、一般タグとキャラクターをそれぞれ閾値0.55で分けて返す。一般タグ・キャラクターの名前は前後の空白を除き、内部の空白を `_` へ置換してから返す。正規化後に同名となる候補は最大スコアの1件に統合する。レーティングは一般タグ・キャラクターと分離し、4段階のうち最大スコアの段階を返す。同点の場合は制限の強い段階を採用する。モデルはGatedでCL Tagger v2 Model License v1.0の対象であり、モデルページでライセンスに同意したアカウントの`HF_TOKEN`を使って公式リポジトリから取得する。モデルをイメージへ同梱・再配布しない。
 - 画像は1枚、動画は全体を等分した最大12フレーム、PDFは全ページを判定する。タグごとの最大スコアで集約し、上位256タグを採用する。入力は透過部分を白背景へ合成したRGBを直接384×384へ双三次縮小し、mean=std=0.5で正規化する。
-- Workerが結果をCatalogへ送る際、CatalogはWorkerに実行中JobのBlob・リース・期限を照会して確認する。WorkerとCatalogもタグ名を同じ規則で正規化し、表記の異なる名前を保存しない。Catalogは `catalog.wd14_results` にBlob単位の推論結果とモデル情報を保存し、各Assetの `tags` へ一度だけ追加する。適用済みかどうかは `catalog.assets.wd14_tagged` で管理する。
+- Workerが結果をCatalogへ送る際、CatalogはWorkerに実行中JobのBlob・リース・期限を照会して確認する。WorkerとCatalogもタグ名を同じ規則で正規化し、表記の異なる名前を保存しない。Catalogは `catalog.tag_results` にBlob単位の推論結果とモデル情報を保存し、各Assetの `tags` へ一度だけ追加する。適用済みかどうかは `catalog.assets.tagged` で管理する。
 - タグの追加は既存タグを保持する原子的な更新とする。手動タグとの合計上限は512件で、上限を超える場合は既存タグを優先する。利用者は自動付与後のタグを編集・削除でき、Jobの再試行で削除済みタグを復活させない。後から作成した重複Assetには推論結果だけをコピーし、別Assetの手動タグをコピーしない。状態同期で追加漏れを補う。
 - 既存の一覧・検索・ACLを利用する。タグの内容・推論入力・元ファイル名はログやTraceに記録しない。
 
-キャラクターは `catalog.asset_characters(asset_id, name, position)` に保存し、タグの配列とは独立させる。主キーは `(asset_id, name)` とし、同じAsset内の重複を防ぐ。推論結果は別テーブル `catalog.wd14_character_results(blob_id, characters, model_id, model_revision, created_at)` に保持し、`catalog.assets.wd14_characters_tagged` で一度だけの適用を管理する。タグと同じく既存の手動入力を優先し、合計512件・1件256バイトまでとする。削除・編集はAsset単位に保持し、再試行・状態同期で復元しない。重複Assetへは推論結果だけを追加する。旧Runtimeのキャラクター欄省略と、判定結果が空配列である場合を区別する。マイグレーション006は完了済みタグJobを再実行し、既存ファイルへキャラクターを付与する。
+キャラクターは `catalog.asset_characters(asset_id, name, position)` に保存し、タグの配列とは独立させる。主キーは `(asset_id, name)` とし、同じAsset内の重複を防ぐ。推論結果は別テーブル `catalog.character_results(blob_id, characters, model_id, model_revision, created_at)` に保持し、`catalog.assets.characters_tagged` で一度だけの適用を管理する。タグと同じく既存の手動入力を優先し、合計512件・1件256バイトまでとする。削除・編集はAsset単位に保持し、再試行・状態同期で復元しない。重複Assetへは推論結果だけを追加する。旧Runtimeのキャラクター欄省略と、判定結果が空配列である場合を区別する。マイグレーション006は完了済みタグJobを再実行し、既存ファイルへキャラクターを付与する。
 
-レーティングは `general < sensitive < questionable < explicit` の順とし、動画・PDFはサンプルフレーム・全ページの判定のうち最も制限の強い段階を採用する。音声などの対象外ファイルと判定前のAssetは `unrated` とする。推論結果は `catalog.wd14_rating_results(blob_id, rating, model_id, model_revision, created_at)` に保存する。`rating` は4段階のいずれかに制約し、Blobを主キーとする。Assetは `rating`・`rating_manual`・`wd14_rated` を持ち、Asset行のロック下で自動判定を一度だけ適用する。手動設定後は再試行・状態同期でも上書きしない。重複Assetへは保存した推論結果だけを適用する。008は完了済みタグJobを再実行し、既存ファイルも判定する。一般タグとキャラクターの適用済み状態は保持する。
+レーティングは `general < sensitive < questionable < explicit` の順とし、動画・PDFはサンプルフレーム・全ページの判定のうち最も制限の強い段階を採用する。音声などの対象外ファイルと判定前のAssetは `unrated` とする。推論結果は `catalog.rating_results(blob_id, rating, model_id, model_revision, created_at)` に保存する。`rating` は4段階のいずれかに制約し、Blobを主キーとする。Assetは `rating`・`rating_manual`・`rated` を持ち、Asset行のロック下で自動判定を一度だけ適用する。手動設定後は再試行・状態同期でも上書きしない。重複Assetへは保存した推論結果だけを適用する。008は完了済みタグJobを再実行し、既存ファイルも判定する。一般タグとキャラクターの適用済み状態は保持する。
 
-015は旧WD14の推論結果を破棄し、既存のタグ・キャラクター・レーティングを保持したまま、完了済みのタグJobを再実行してCL Tagger v2の結果を追加する。既存タグが多い場合は512件の上限までしか追加されない。テーブル・列名は移行前との互換性のため`wd14_*`を維持する。
+015は旧WD14の推論結果を破棄し、既存のタグ・キャラクター・レーティングを保持したまま、完了済みのタグJobを再実行してCL Tagger v2の結果を追加する。既存タグが多い場合は512件の上限までしか追加されない。テーブル・列名は当時 `wd14_*` としていたが、マイグレーション022で上記の内部名へ改名する。
 
 017は既存のAssetタグ・キャラクター・推論結果に残る空白を`_`へ置換し、正規化後に同名となる要素は先に現れたものを残して統合する。空のタグは削除する。完了済みJobの再実行や再推論は行わない。
 
@@ -711,7 +711,7 @@ Workerはジョブ入力をTransferから復号取得する。FFmpegのシーク
 - 検索クエリと文書側で同一モデルリビジョン・同一次元・互換なプレフィックス設定を使用する。
 - 動画は初期値30秒程度のクリップ、音声は30〜120秒の区間、PDFはテキスト断片とページ画像などの単位でEmbeddingを作成する。具体的な区間長は検索品質測定で調整する。
 - モデルのコンテキストは8,192トークン。映像フレーム・音声もこの予算を消費する。長い入力は分割する。
-- 推論エンジンは独立したコンポーネントとし、GoのSearch / WorkerからAPI経由で呼び出す。初期はPython `sentence-transformers`を想定。
+- 推論エンジンは独立したコンポーネントとし、GoのSearch / WorkerからAPI経由で呼び出す。PythonとONNX Runtimeを使い、PyTorchとSentenceTransformersは含めない。
 - 検索用ベクトルは`vector(768)`に格納し、cosine距離`<=>`を利用する。モデル改訂時は別リビジョンとして再インデックスする。
 - 将来次元を256/512等に短縮する場合、テーブル・インデックスを別途設計し、短縮後は再正規化する。
 
@@ -899,7 +899,7 @@ Catalogの `GET /internal/recommendation-dataset?fingerprint=...` は、要求�
 | `recommendation_sessions` | 主体、入力指紋、エンジン版、種類・レーティング・キャラクター属性条件、状態、抽選済みIDとスコア。30分 |
 | `recommendation_history` | 推薦応答の先頭24件。過去24時間の直近3回を抽選に利用 |
 
-マイグレーション009でこれらのテーブルと索引を追加し、書き込みは `search_app` に限定する。キャッシュは指紋・エンジン版・期限が一致する場合だけ再利用する。キャッシュ利用でもCatalogの指紋確認とページごとの再認可を行う。期限切れセッションと古い表示履歴は、その主体の次回正常要求で回収する。キャッシュは主体ごとに1行を更新する。
+マイグレーション010でこれらのテーブルと索引を追加し、書き込みは `search_app` に限定する。キャッシュは指紋・エンジン版・期限が一致する場合だけ再利用する。キャッシュ利用でもCatalogの指紋確認とページごとの再認可を行う。期限切れセッションと古い表示履歴は、その主体の次回正常要求で回収する。キャッシュは主体ごとに1行を更新する。
 
 Searchは種類・レーティング・キャラクター属性条件を適用してから最大200件を重複なしで順次抽選する。選択重みは `類似度² × max(0.1, 1 − 選択済み候補との最大Jaccard係数)` とし、直近3回の先頭24件に含まれるAssetはさらに0.25倍にする。Jaccard係数は種類を区別したタグ・キャラクターの集合で計算する。要求ごとに暗号学的乱数で抽選器を初期化し、候補が24件以上で直前と先頭24件の並びが同じ場合は、最大3回の抽選で確定する。候補不足による再表示は許容する。表示順は抽選順とし、類似度順に戻さない。
 
@@ -1099,7 +1099,6 @@ SPAのナビゲーションはライブラリ・シリーズ・タグ・キャ�
 | AC-18 | 秘密情報の非出力 | ログ/Trace/API応答にKEK/DEK/トークンが出力されない |
 | AC-19 | 自動タグ | 画像・動画・PDFにCL Tagger v2の一般タグと独立したキャラクターメタデータを付与し、手動編集・重複再利用・ACL分離を保つ |
 | AC-20 | キャラクター代表画像 | 代表画像を自動選定して一覧・検索見出し・共起グラフに表示し、有効な保存値を維持する。代表画像の初回表示時だけ顔クロップJobを作成し、顔なし・失敗時は通常のプレビューへフォールバックする。保存値の閲覧権限がない利用者には閲覧可能な候補を表示し、保存値を変更しない |
-| AC-20 | 関連コンテンツ | キャラクター・タグ・知覚類似の固定重みで推薦し、完全一致除外・Asset別メタデータ・ACL・理由表示・探索からの復帰を保つ |
 | AC-21 | お気に入り | ユーザー別・Asset別に永続保存し、共有・ACL分離、3表示と詳細の状態同期、お気に入り内検索、登録順とページングが動作する |
 | AC-22 | コンテンツレーティング | CL Tagger v2のレーティングを独立保存し、自動判定・手動設定保持・各段階の検索切替・3表示のR-18表示・ACL分離を保つ |
 | AC-23 | 個人向け推薦 | お気に入りの特徴によるTF-IDF推薦、情報不足の区別、関連度・多様性・表示履歴による抽選、キャッシュ・セッションの永続化、変更時失効、ACL分離、探索からの復帰を保つ |
@@ -1108,6 +1107,7 @@ SPAのナビゲーションはライブラリ・シリーズ・タグ・キャ�
 | AC-26 | グループ | 利用者別の複数所属、defaultとall、グループ内検索とACL分離、シリーズの独立所属、アップロード先の固定・再送、グループ削除後のコンテンツ保持が動作 |
 | AC-27 | 並べ替え | Asset一覧を追加・更新日時の新旧で並べ替え、お気に入りの登録順を保持し、タグ・キャラクターを被リンク数とAsset追加順で並べ替え、URL・検索条件・ACLを保つ |
 | AC-28 | 外部OAuthクライアント | Public ClientのPKCE Code Flowとリフレッシュトークンローテーションが動作し、API audienceのJWTアクセストークンで`uploads:write`のアップロードAPIとグループ一覧取得だけを利用できる。`group_id`指定によるグループ所属、主体写像・Upload所有者/ACL分離・他ユーザーのグループ指定拒否・スコープ外403・IDトークン拒否・Bearer不正時のCookie非フォールバック・拡張機能originのCORS制限を保つ |
+| AC-29 | 関連コンテンツ | キャラクター・タグ・知覚類似の固定重みで推薦し、完全一致除外・Asset別メタデータ・ACL・理由表示・探索からの復帰を保つ |
 
 ## 15. 実装順序
 
@@ -1127,15 +1127,15 @@ SPAのナビゲーションはライブラリ・シリーズ・タグ・キャ�
 |---|---|
 | 最大ファイルサイズ・同時アップロード | ベンチマーク後に設定 |
 | Image処理ライブラリ | FFmpeg + 必要に応じてlibvips等 |
-| OCRエンジン | 未選定（日本語・PDF対応必須） |
-| ASRエンジン | 未選定（必要言語とタイムスタンプ精度を評価） |
+| OCRエンジン | Tesseract（英語・日本語データを使用） |
+| ASRエンジン | Whisper tiny（ONNX Runtime、タイムスタンプ付き） |
 | 音声フィンガープリント閾値 | 実データで評価 |
 | 動画pHash抽出間隔と整列方法 | フレーム抽出・時系列整合性を評価 |
 | Embedding分割粒度 | 動画30秒、音声30〜120秒を仮初期値に評価 |
 | 検索順位融合 | RRFを初期案として評価 |
 | ブラウザ対応変換プロファイル | H.264/AAC MP4を標準とし、追加形式を検証 |
 | Upload途中再開 | 分割APIで受信済み部分を再利用。同じ画面から再試行できる。再読み込み後の自動復元は対象外 |
-| 物理DBロール・GC協調プロトコル | API/DBトランザクション設計時に詳細確定 |
+| 物理DBロール・GC協調プロトコル | TransferがCatalog/Mediaの参照を確認し、猶予期間後にS3と関連テーブルを回収する |
 
 ## 17. 技術リファレンス
 

@@ -102,6 +102,11 @@ test('offline launch, retry, and cache isolation', async ({
     '/characters',
     '/favorites',
     '/recommendations',
+    '/groups/default',
+    '/series',
+    '/series/new',
+    '/series/synthetic/edit',
+    '/series/synthetic/view',
     '/assets/synthetic',
     '/assets/synthetic/view?from=favorites',
   ]) {

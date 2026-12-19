@@ -1,0 +1,195 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: feature cascade is reviewed as a whole. */
+/* Series ----------------------------------------------------------------- */
+.series-page {
+  max-width: 75rem;
+  margin-inline: auto;
+}
+
+.series-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
+.series-actions h1 {
+  flex: 1;
+  min-width: 12rem;
+  max-width: none;
+  margin: 0;
+  font-size: var(--text-3xl);
+}
+
+.series-actions a {
+  color: var(--color-brand);
+  font-size: var(--text-sm);
+}
+
+.series-actions .ui-button {
+  height: var(--space-2xl);
+  font-size: var(--text-xs);
+}
+
+.series-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.series-fields label {
+  display: grid;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+  color: var(--color-ink-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.series-fields input,
+.series-fields select {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--space-sm);
+  border: var(--rule-hair) solid var(--color-input);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+
+.series-fields p {
+  margin-bottom: var(--space-md);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.series-candidate-search {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+}
+
+.series-candidate-search > label {
+  flex: 1 1 12rem;
+  margin-bottom: 0;
+}
+
+.series-candidate-search > .group-scope .group-scope-trigger {
+  height: 36px;
+}
+
+.series-fields .series-candidate-search > label {
+  margin-bottom: 0;
+}
+
+.series-fields .group-scope-option {
+  display: flex;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.series-fields .group-scope-option input {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  accent-color: var(--color-brand);
+}
+
+.series-editor {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-xl);
+  margin-top: var(--space-lg);
+  padding-top: var(--space-lg);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.series-editor > section {
+  min-width: 0;
+}
+
+.series-members {
+  margin: var(--space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.series-members li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding: var(--space-sm) 0;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.series-members li > span:not(.thumbnail) {
+  flex: 1;
+  min-width: 6.25rem;
+  overflow-wrap: anywhere;
+}
+
+.series-members li > a {
+  flex: 1;
+  min-width: 6.25rem;
+  overflow-wrap: anywhere;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.series-members li > a:hover {
+  color: var(--color-brand);
+  text-decoration: underline;
+}
+
+.series-members .thumbnail {
+  width: var(--space-4xl);
+  height: var(--space-4xl);
+  flex: 0 0 var(--space-4xl);
+}
+
+.series-members small {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.series-list li {
+  display: grid;
+  grid-template-columns: var(--space-4xl) minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+
+.series-list-kind {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: var(--space-sm) 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.series-list-kind select {
+  width: auto;
+  height: var(--space-2xl);
+  font-size: var(--text-xs);
+}
+
+.series-submit-actions {
+  margin-bottom: var(--space-md);
+}
+
+.series-delete-actions {
+  margin-bottom: var(--space-md);
+}
+
+.series-page > p {
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}

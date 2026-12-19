@@ -16,6 +16,10 @@ func TestRejectUnsafeOrIncompleteConfiguration(t *testing.T) {
 	t.Setenv("MIGRATIONS_DIR", dir)
 	t.Setenv("DATABASE_URL", "invalid://private-credential")
 	t.Setenv("APP_DB_PASSWORD", "private-app-password")
+	t.Setenv("CATALOG_DB_PASSWORD", "private-catalog-password")
+	t.Setenv("TRANSFER_DB_PASSWORD", "private-transfer-password")
+	t.Setenv("MEDIA_DB_PASSWORD", "private-media-password")
+	t.Setenv("SEARCH_DB_PASSWORD", "private-search-password")
 	for _, args := range [][]string{nil, {"down"}, {"drop"}, {"up", "extra"}, {"baseline"}, {"baseline", "-1"}, {"force", "private-credential"}, {"force", "-2"}, {"force", "0"}, {"baseline", "2"}, {"up"}} {
 		err := Run(context.Background(), args)
 		if err == nil {
@@ -66,5 +70,21 @@ func TestRepositoryMigrationBundle(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("migration bundle is empty")
+	}
+}
+
+func TestRequireAllRolePasswords(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "001_test.up.sql"), []byte("BEGIN; SELECT 1; COMMIT;"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MIGRATIONS_DIR", dir)
+	t.Setenv("DATABASE_URL", "invalid://private-credential")
+	t.Setenv("APP_DB_PASSWORD", "private-app-password")
+	for _, key := range []string{"CATALOG_DB_PASSWORD", "TRANSFER_DB_PASSWORD", "MEDIA_DB_PASSWORD", "SEARCH_DB_PASSWORD"} {
+		t.Setenv(key, "")
+	}
+	if err := Run(context.Background(), []string{"up"}); err == nil || strings.Contains(err.Error(), "private") {
+		t.Fatalf("missing role passwords not rejected safely: %v", err)
 	}
 }

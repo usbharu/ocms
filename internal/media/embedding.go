@@ -168,7 +168,7 @@ func (s *Service) embed(ctx context.Context, j contracts.Job) error {
 	var passages struct {
 		Passages []contracts.Passage `json:"passages"`
 	}
-	if err = platform.Call(ctx, "GET", s.Search+"/internal/passages/"+j.BlobID, "", nil, &passages); err != nil {
+	if err = platform.Call(ctx, "GET", platform.URLPath(s.Search, "internal", "passages", j.BlobID), "", nil, &passages); err != nil {
 		return err
 	}
 	for i, p := range passages.Passages {
@@ -189,5 +189,5 @@ func (s *Service) embed(ctx context.Context, j contracts.Job) error {
 		}
 		slog.InfoContext(ctx, "media.embedding_text_completed", "job_id", j.ID, "passage", i+1, "passages", len(passages.Passages))
 	}
-	return platform.Call(ctx, "POST", s.Search+"/internal/embeddings", "", index, nil)
+	return s.storeEmbeddings(ctx, index)
 }

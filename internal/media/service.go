@@ -41,11 +41,18 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("GET /internal/assets/{id}/renditions", s.renditionsForTransfer)
 	m.HandleFunc("POST /internal/blobs/{id}/character-icon", s.requestCharacterIcon)
 	m.HandleFunc("POST /api/v1/assets/{id}/renditions", s.enqueue)
+	m.HandleFunc("POST /internal/blobs/referenced", s.referencedBlobs)
+	m.HandleFunc("POST /internal/blobs/purge", s.purgeBlobs)
+	m.HandleFunc("POST /internal/maintenance", s.maintenance)
 	return platform.Internal(m)
 }
 func (s *Service) asset(r *http.Request) (catalog.Asset, error) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		return catalog.Asset{}, &platform.HTTPError{Status: 404}
+	}
 	var a catalog.Asset
-	err := platform.Call(r.Context(), "GET", s.Catalog+"/internal/assets/"+r.PathValue("id")+"/authorize?action=read", r.Header.Get("X-Principal"), nil, &a)
+	err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "internal", "assets", id)+"/authorize?action=read", r.Header.Get("X-Principal"), nil, &a)
 	if err == nil && a.BlobID == nil {
 		err = &platform.HTTPError{Status: 409}
 	}
@@ -60,8 +67,12 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 	if !platform.Decode(w, r, &in) {
 		return
 	}
+	if !platform.ValidID(r.PathValue("id")) || !platform.ValidID(in.BlobID) || !platform.ValidID(in.Lease) || (in.Rendition != "" && !platform.ValidID(in.Rendition)) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return
+	}
 	var allowed bool
-	err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM media.processing_jobs WHERE id::text=$1 AND source_blob_id::text=$2 AND lease_token::text=$3 AND status='running' AND locked_until>now() AND ($4='' OR EXISTS(SELECT 1 FROM media.renditions WHERE source_blob_id::text=$2 AND output_blob_id::text=$4)))`, r.PathValue("id"), in.BlobID, in.Lease, in.Rendition).Scan(&allowed)
+	err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM media.processing_jobs WHERE id=$1 AND source_blob_id=$2 AND lease_token=$3 AND status='running' AND locked_until>now() AND ($4='' OR EXISTS(SELECT 1 FROM media.renditions WHERE source_blob_id=$2 AND output_blob_id=nullif($4,'')::uuid)))`, r.PathValue("id"), in.BlobID, in.Lease, in.Rendition).Scan(&allowed)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -112,8 +123,13 @@ func (s *Service) listRenditions(w http.ResponseWriter, r *http.Request, include
 	platform.JSON(w, 200, response)
 }
 func (s *Service) enqueue(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var a catalog.Asset
-	err := platform.Call(r.Context(), "GET", s.Catalog+"/internal/assets/"+r.PathValue("id")+"/authorize?action=write", r.Header.Get("X-Principal"), nil, &a)
+	err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "internal", "assets", id)+"/authorize?action=write", r.Header.Get("X-Principal"), nil, &a)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -146,8 +162,13 @@ func (s *Service) enqueue(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 202, j)
 }
 func (s *Service) getJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var j contracts.Job
-	err := s.DB.QueryRow(r.Context(), `SELECT id,source_blob_id,job_type,status,attempts,error_code FROM media.processing_jobs WHERE id::text=$1`, r.PathValue("id")).Scan(&j.ID, &j.BlobID, &j.Type, &j.Status, &j.Attempts, &j.Error)
+	err := s.DB.QueryRow(r.Context(), `SELECT id,source_blob_id,job_type,status,attempts,error_code FROM media.processing_jobs WHERE id=$1`, id).Scan(&j.ID, &j.BlobID, &j.Type, &j.Status, &j.Attempts, &j.Error)
 	if errors.Is(err, pgx.ErrNoRows) {
 		platform.Error(w, 404, "NOT_FOUND")
 		return
@@ -219,6 +240,26 @@ func (s *Service) Run(ctx context.Context) {
 	notifications.Wait()
 }
 
+func safeJob(fn func() error) (err error) {
+	defer func() {
+		if recover() != nil {
+			slog.Error("media.job_panic")
+			err = processingError("PROCESSING_PANIC")
+		}
+	}()
+	return fn()
+}
+
+func safeTick(ctx context.Context, tick func(context.Context) error) (err error) {
+	defer func() {
+		if recover() != nil {
+			slog.ErrorContext(ctx, "media.worker_panic")
+			err = processingError("PROCESSING_PANIC")
+		}
+	}()
+	return tick(ctx)
+}
+
 func runWorkerPool(ctx context.Context, count int, tick func(context.Context) error) {
 	var workers sync.WaitGroup
 	for range count {
@@ -228,7 +269,7 @@ func runWorkerPool(ctx context.Context, count int, tick func(context.Context) er
 			ticker := time.NewTicker(2 * time.Second)
 			defer ticker.Stop()
 			for ctx.Err() == nil {
-				if err := tick(ctx); err != nil && ctx.Err() == nil {
+				if err := safeTick(ctx, tick); err != nil && ctx.Err() == nil {
 					slog.WarnContext(ctx, "media.queue_retry")
 				}
 				select {
@@ -262,15 +303,16 @@ func (s *Service) tick(ctx context.Context) error {
 	defer close(done)
 	go s.heartbeat(jobCtx, cancel, j, done)
 	slog.InfoContext(jobCtx, "media.job_started", "job_id", j.ID, "job_type", j.Type, "attempt", j.Attempts)
-	if j.Type == "media.process" {
-		err = s.process(jobCtx, j)
-	} else if j.Type == "tags.generate" {
-		err = s.tag(jobCtx, j)
-	} else if j.Type == "character.icon" {
-		err = s.characterIcon(jobCtx, j)
-	} else {
-		err = s.embed(jobCtx, j)
-	}
+	err = safeJob(func() error {
+		if j.Type == "media.process" {
+			return s.process(jobCtx, j)
+		} else if j.Type == "tags.generate" {
+			return s.tag(jobCtx, j)
+		} else if j.Type == "character.icon" {
+			return s.characterIcon(jobCtx, j)
+		}
+		return s.embed(jobCtx, j)
+	})
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer finishCancel()
 	if err != nil {
@@ -286,7 +328,7 @@ func (s *Service) tick(ctx context.Context) error {
 		if !shutdown && (j.Attempts >= 4 || !retryable(err)) {
 			status = "failed"
 		}
-		_, e := s.DB.Exec(finishCtx, `UPDATE media.processing_jobs SET status=$3,error_code=$4,locked_until=NULL,available_at=now()+($5*interval '1 second'),attempts=CASE WHEN $6 THEN GREATEST(attempts-1,0) ELSE attempts END,updated_at=now() WHERE id=$1 AND lease_token=$2`, j.ID, j.Lease, status, errorCode(err), j.Attempts*j.Attempts*5, shutdown)
+		_, e := s.DB.Exec(finishCtx, `UPDATE media.processing_jobs SET status=$3,error_code=$4,locked_until=NULL,available_at=now()+($5*interval '1 second'),attempts=CASE WHEN $6 THEN GREATEST(attempts-1,0) ELSE attempts END,updated_at=now() WHERE id=$1 AND lease_token=$2`, j.ID, j.Lease, status, errorCode(err), retryDelay(j.Attempts), shutdown)
 		platform.Count(jobCtx, "media.job.completed", 1, attribute.String("outcome", status), attribute.String("job_type", j.Type))
 		slog.WarnContext(jobCtx, "media.job_failed", "job_id", j.ID, "error_code", errorCode(err), "status", status)
 		return e
@@ -356,7 +398,7 @@ func (s *Service) pollEvents(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = platform.Call(ctx, "POST", s.Catalog+"/internal/events/"+event.ID+"/ack", "", nil, nil); err != nil {
+		if err = platform.Call(ctx, "POST", platform.URLPath(s.Catalog, "internal", "events", event.ID, "ack"), "", nil, nil); err != nil {
 			return err
 		}
 	}
@@ -381,7 +423,13 @@ func (s *Service) heartbeat(ctx context.Context, cancel context.CancelFunc, j co
 			return
 		case <-timer.C:
 			tag, err := s.DB.Exec(ctx, `UPDATE media.processing_jobs SET locked_until=now()+interval '90 seconds' WHERE id=$1 AND lease_token=$2 AND status='running'`, j.ID, j.Lease)
-			if err != nil || tag.RowsAffected() == 0 {
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.WarnContext(ctx, "media.heartbeat_retry", "job_id", j.ID)
+				}
+				continue
+			}
+			if tag.RowsAffected() == 0 {
 				cancel()
 				return
 			}

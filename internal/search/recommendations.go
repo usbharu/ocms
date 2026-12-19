@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -137,6 +136,11 @@ func rankWithLimit(source catalog.Asset, assets []catalog.Asset, hashes map[stri
 }
 
 func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	ratings, err := contracts.ParseRatings(r.URL.Query())
 	if err != nil {
 		platform.Error(w, 400, "INVALID_RATING")
@@ -158,7 +162,7 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	defer platform.Duration(ctx, "media.search.duration", started)
 	principal := r.Header.Get("X-Principal")
-	sourceURL := s.Catalog + "/api/v1/assets/" + url.PathEscape(r.PathValue("id"))
+	sourceURL := platform.URLPath(s.Catalog, "api", "v1", "assets", id)
 	var source catalog.Asset
 	if err := platform.Call(ctx, "GET", sourceURL, principal, nil, &source); err != nil {
 		platform.RespondError(w, err)
@@ -172,9 +176,12 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 	freq := frequencies(dataset.Assets)
 	metadataAssets := make([]catalog.Asset, 0, len(dataset.Assets))
 	for _, a := range dataset.Assets {
+		if !contracts.MatchesRating(a.Rating, ratings) {
+			continue
+		}
 		metadataAssets = append(metadataAssets, catalog.Asset{ID: a.ID, BlobID: a.BlobID, Tags: a.Tags, Characters: a.Characters})
 	}
-	// Rank the metadata pool before applying the existing candidate limit.
+	// Rank the rating-filtered metadata pool before applying the existing candidate limit.
 	metadataRanked := rankMetadataCandidates(source, metadataAssets, freq)
 	metadataIDs := make([]string, 0, len(metadataRanked))
 	for _, a := range metadataRanked {
@@ -221,12 +228,15 @@ func (s *Service) recommendationHashes(r *http.Request, a catalog.Asset) (map[st
 	out := map[string]candidate{}
 	if a.SeriesKind != "" {
 		state := "pending"
+		members, err := s.fetchAssets(r.Context(), r.Header.Get("X-Principal"), a.MemberIDs)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(members) != len(uniqueIDs(a.MemberIDs)) {
+			return nil, "", &platform.HTTPError{Status: 404}
+		}
 		for _, id := range a.MemberIDs {
-			var member catalog.Asset
-			if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets/"+url.PathEscape(id), r.Header.Get("X-Principal"), nil, &member); err != nil {
-				return nil, "", err
-			}
-			matches, next, err := s.recommendationHashes(r, member)
+			matches, next, err := s.recommendationHashes(r, members[id])
 			if err != nil {
 				return nil, "", err
 			}
@@ -295,9 +305,17 @@ func (s *Service) recommendationHashes(r *http.Request, a catalog.Asset) (map[st
 		}
 		// Keep page/time from the actual closest pair rather than independent minima.
 		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,distance,page_number,frame_ms FROM (
-   SELECT DISTINCT ON (b.blob_id) b.blob_id,(a.phash <~> b.phash) AS distance,b.page_number,b.frame_ms
-   FROM search.perceptual_hashes a JOIN search.perceptual_hashes b ON a.blob_id<>b.blob_id AND (a.phash <~> b.phash)<=12
-   WHERE a.blob_id=$1 ORDER BY b.blob_id,distance,b.ordinal,a.ordinal
+   SELECT DISTINCT ON (b.blob_id) b.blob_id,b.distance,b.page_number,b.frame_ms,b.ordinal
+   FROM search.perceptual_hashes a
+   CROSS JOIN LATERAL (
+    SELECT c.blob_id,c.ordinal,c.page_number,c.frame_ms,(a.phash <~> c.phash) AS distance
+    FROM search.perceptual_hashes c
+    WHERE c.blob_id<>a.blob_id
+    ORDER BY a.phash <~> c.phash
+    LIMIT 200
+   ) b
+   WHERE a.blob_id=$1 AND b.distance<=12
+   ORDER BY b.blob_id,b.distance,b.ordinal
   ) matches ORDER BY distance,blob_id LIMIT 1000`, *a.BlobID)
 		if err != nil {
 			return nil, "", err
