@@ -10,7 +10,10 @@ export type UploadTask = {
   session?: { upload_id: string; asset_id: string };
 };
 
-export type Request = (path: string, options?: RequestInit) => Promise<unknown>;
+export type Request = <T = unknown>(
+  path: string,
+  options?: RequestInit,
+) => Promise<T>;
 
 function abortError() {
   return new DOMException('アップロードをキャンセルしました', 'AbortError');

@@ -14,6 +14,7 @@ import {
   useNavigationType,
 } from 'react-router';
 import { AssetGroupsEditor } from './components/groups/AssetGroupsEditor';
+import { GroupHeading } from './components/groups/GroupHeading';
 import { GroupsPage } from './components/groups/GroupsPage';
 import { AppHeader } from './components/library/AppHeader';
 import { AssetDetails } from './components/library/AssetDetails';
@@ -43,7 +44,6 @@ import {
   kindOf,
   kinds,
   type LibrarySort,
-  type Me,
   type Mode,
   matchesCharacterPresence,
   pageSize,
@@ -61,11 +61,8 @@ import {
   parseRoute,
   type Section,
 } from './lib/routes';
-import {
-  filterDuplicateUploadFiles,
-  type UploadTask,
-  uploadFile,
-} from './lib/uploads';
+import { useAuthSession } from './lib/useAuthSession';
+import { useUploads } from './lib/useUploads';
 
 declare const __OCMS_VERSION__: string;
 
@@ -143,10 +140,7 @@ export function App() {
     kind: 'all' as Kind,
   });
   const sectionRef = useRef(section);
-  const [me, setMe] = useState<Me | null>(null);
   const [characterIcon, setCharacterIcon] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [dev, setDev] = useState(false);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState<number | null>(null);
@@ -171,10 +165,6 @@ export function App() {
   const personal = Boolean(context.personalized && !context.source);
   const [searching, setSearching] = useState(false);
   const [viewerLoading, setViewerLoading] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
-  const uploadRunning = useRef(false);
-  const uploadAbort = useRef<AbortController | null>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
   const fileList = useRef<HTMLElement>(null);
@@ -192,9 +182,20 @@ export function App() {
     }
   }, [view]);
 
+  const { me, setMe, authLoading, setAuthLoading, dev, checkSession } =
+    useAuthSession(setError);
   function request<T = unknown>(path: string, init: RequestInit = {}) {
     return apiRequest<T>(path, init, me?.csrf_token ?? '');
   }
+  const { progress, uploadTasks, processUploads, cancelUploads, upload } =
+    useUploads({
+      me,
+      request,
+      setError,
+      onUploaded: () => {
+        loadedCollection.current = '';
+      },
+    });
 
   async function refresh(
     next: SearchContext = context,
@@ -389,33 +390,6 @@ export function App() {
     }
   }
   useEffect(() => {
-    fetch('/auth/config')
-      .then((r) => r.json())
-      .then((c) => setDev(c.development))
-      .catch(() => setError('接続できません'));
-    let controller: AbortController | undefined;
-    function checkSession() {
-      controller?.abort();
-      controller = new AbortController();
-      const { signal } = controller;
-      void fetch('/api/v1/me', { signal, cache: 'no-store' })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((identity: Me | null) => {
-          if (!signal.aborted) setMe(identity);
-        })
-        .catch(() => {
-          if (!signal.aborted) {
-            setMe(null);
-            setError('接続できません');
-          }
-        })
-        .finally(() => {
-          if (!signal.aborted) {
-            controller = undefined;
-            setAuthLoading(false);
-          }
-        });
-    }
     function restore(event: PageTransitionEvent) {
       if (!event.persisted) return;
       // A restored document can outlive its session and the ACLs it displayed.
@@ -430,13 +404,9 @@ export function App() {
       setViewerOpen(false);
       checkSession();
     }
-    checkSession();
     window.addEventListener('pageshow', restore);
-    return () => {
-      controller?.abort();
-      window.removeEventListener('pageshow', restore);
-    };
-  }, []);
+    return () => window.removeEventListener('pageshow', restore);
+  }, [checkSession, setAuthLoading, setMe]);
   const principal = me?.principal_id;
   useEffect(() => {
     const character = context.character;
@@ -854,7 +824,7 @@ export function App() {
     if (!selected || !me) return;
     let active = true;
     let timer: number | undefined;
-    let needsPolling = false;
+    let needsPolling = true;
     const controller = new AbortController();
     const get = <T,>(path: string) =>
       request<T>(path, { signal: controller.signal });
@@ -898,14 +868,6 @@ export function App() {
         js = jobResult.value;
         asset = assetResult.value;
       }
-      needsPolling = selected.series_kind
-        ? false
-        : ['pending', 'uploading', 'stored', 'processing'].includes(
-            asset.status,
-          ) ||
-          (js.jobs ?? []).some((job) =>
-            ['queued', 'running', 'retry'].includes(job.status),
-          );
       if (active && version === metadataVersion.current) {
         setRenditions((current) => retainUnchanged(current, ds.renditions));
         setJobs((current) => retainUnchanged(current, js.jobs));
@@ -1000,99 +962,6 @@ export function App() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [selected?.asset_id, me]);
-
-  async function processUploads(tasks: UploadTask[], filterDuplicates = false) {
-    if (!me || uploadRunning.current) return;
-    uploadRunning.current = true;
-    const controller = new AbortController();
-    uploadAbort.current = controller;
-    setError('');
-    setProgress(0);
-    const update = () => setUploadTasks((current) => [...current]);
-    let nextTask = 0;
-    const worker = async () => {
-      while (nextTask < tasks.length) {
-        const task = tasks[nextTask++];
-        task.state = 'uploading';
-        update();
-        try {
-          await uploadFile(
-            task,
-            me.csrf_token,
-            request,
-            (value) => {
-              task.progress = value;
-              setProgress(value);
-              update();
-            },
-            controller.signal,
-          );
-          task.state = 'completed';
-        } catch {
-          task.state = 'failed';
-        }
-        update();
-      }
-    };
-    try {
-      if (filterDuplicates) {
-        const retained = new Set(
-          await filterDuplicateUploadFiles(tasks.map((task) => task.file)),
-        );
-        tasks = tasks.filter((task) => retained.has(task.file));
-        setUploadTasks(tasks);
-      }
-      await Promise.all(
-        Array.from({ length: Math.min(10, tasks.length) }, () => worker()),
-      );
-      const lastAsset = [...tasks]
-        .reverse()
-        .find((task) => task.state === 'completed')?.session?.asset_id;
-      if (lastAsset) {
-        const asset = await request<Asset>(`/api/v1/assets/${lastAsset}`);
-        const destination =
-          tasks.find((task) => task.session?.asset_id === lastAsset)?.groupId ??
-          'default';
-        loadedCollection.current = '';
-        navigate(
-          assetURL(
-            asset.asset_id,
-            false,
-            destination === 'default' ? 'library' : 'groups',
-            {
-              ...allFiles,
-              groupIds: [destination],
-            },
-            1,
-            'all',
-          ),
-        );
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      uploadAbort.current = null;
-      uploadRunning.current = false;
-      setProgress(null);
-    }
-  }
-
-  function cancelUploads() {
-    uploadAbort.current?.abort();
-  }
-
-  function upload(files: File[]) {
-    if (uploadRunning.current) return;
-    const tasks: UploadTask[] = files.map((file) => ({
-      id: crypto.randomUUID(),
-      groupId: context.groupIds?.[0] ?? 'default',
-      file,
-      state: 'waiting',
-      progress: 0,
-    }));
-    setUploadTasks([]);
-    void processUploads(tasks, true);
-  }
 
   const run = (action: () => Promise<unknown>) =>
     action().catch((e) => setError(e.message));
@@ -1521,7 +1390,9 @@ export function App() {
             <UploadControl
               uploadInput={uploadInput}
               busy={progress !== null}
-              onUpload={upload}
+              onUpload={(files) =>
+                upload(files, context.groupIds?.[0] ?? 'default')
+              }
             />
           )}
       </AppHeader>
@@ -1952,41 +1823,6 @@ export function App() {
           onClose={() => closeAsset(true)}
         />
       )}
-    </div>
-  );
-}
-
-function GroupHeading({
-  groupId,
-  request,
-}: {
-  groupId?: string;
-  request: (path: string) => Promise<unknown>;
-}) {
-  const api = useRef(request);
-  api.current = request;
-  const [name, setName] = useState(groupId ?? '');
-  useEffect(() => {
-    let active = true;
-    void api
-      .current('/api/v1/groups')
-      .then((result) => {
-        const group = (
-          result as { groups: { group_id: string; name: string }[] }
-        ).groups.find((item) => item.group_id === groupId);
-        if (active) setName(group?.name ?? 'グループが見つかりません');
-      })
-      .catch(() => {
-        if (active) setName('グループ');
-      });
-    return () => {
-      active = false;
-    };
-  }, [groupId]);
-  return (
-    <div className="group-heading">
-      <h1>{name}</h1>
-      <Link to="/groups">グループ一覧</Link>
     </div>
   );
 }
