@@ -381,12 +381,13 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request) {
 }
 
 type listOptions struct {
-	seriesKind string
-	limit      int
-	offset     int
-	kind       string
-	ratings    []string
-	sort       string
+	seriesKind   string
+	limit        int
+	offset       int
+	kind         string
+	ratings      []string
+	hasCharacter []bool
+	sort         string
 }
 
 func parseListOptions(r *http.Request) (listOptions, error) {
@@ -416,6 +417,10 @@ func parseListOptions(r *http.Request) (listOptions, error) {
 	}
 	var err error
 	options.ratings, err = contracts.ParseRatings(r.URL.Query())
+	if err != nil {
+		return options, err
+	}
+	options.hasCharacter, err = contracts.ParseCharacterPresence(r.URL.Query())
 	if err != nil {
 		return options, err
 	}
@@ -469,8 +474,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	order := assetOrder(options.sort)
 	where += ` AND ` + groupCondition(7)
+	where += ` AND ($8::bool[] IS NULL OR (cardinality(a.characters)>0)=ANY($8))`
 	countQuery := `SELECT count(*) FROM catalog.display_assets a ` + where
-	pageQuery := selectAsset + `WHERE a.id IN (SELECT a.id FROM catalog.display_assets a ` + where + order + ` LIMIT $8 OFFSET $9)` + order
+	pageQuery := selectAsset + `WHERE a.id IN (SELECT a.id FROM catalog.display_assets a ` + where + order + ` LIMIT $9 OFFSET $10)` + order
 	if favorites {
 		// Resolve the principal's favorites once, page first, then expand the
 		// display metadata for the selected rows. The default remains favorite
@@ -482,15 +488,15 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 			pageOrder = order
 			outerOrder = order
 		}
-		pageQuery = favoriteTargetsCTE + `,paged AS MATERIALIZED (SELECT a.id,ft.created_at AS favorite_at FROM catalog.display_assets a JOIN favorite_targets ft ON ft.asset_id=a.id ` + where + pageOrder + ` LIMIT $8 OFFSET $9)` + assetSelect(`TRUE`) + `JOIN paged p ON p.id=a.id ` + outerOrder
+		pageQuery = favoriteTargetsCTE + `,paged AS MATERIALIZED (SELECT a.id,ft.created_at AS favorite_at FROM catalog.display_assets a JOIN favorite_targets ft ON ft.asset_id=a.id ` + where + pageOrder + ` LIMIT $9 OFFSET $10)` + assetSelect(`TRUE`) + `JOIN paged p ON p.id=a.id ` + outerOrder
 	}
 	var total int
-	err = s.DB.QueryRow(r.Context(), countQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, []string(groups)).Scan(&total)
+	err = s.DB.QueryRow(r.Context(), countQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, []string(groups), options.hasCharacter).Scan(&total)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), pageQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, []string(groups), options.limit, options.offset)
+	rows, err := s.DB.Query(r.Context(), pageQuery, user(r), q, options.kind, r.URL.Query().Get("tag"), r.URL.Query().Get("character"), options.ratings, []string(groups), options.hasCharacter, options.limit, options.offset)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -515,6 +521,11 @@ func (s *Service) duplicates(w http.ResponseWriter, r *http.Request) {
 	ratings, err := contracts.ParseRatings(r.URL.Query())
 	if err != nil {
 		platform.Error(w, 400, "INVALID_RATING")
+		return
+	}
+	hasCharacter, err := contracts.ParseCharacterPresence(r.URL.Query())
+	if err != nil {
+		platform.Error(w, 400, "INVALID_CHARACTER_PRESENCE")
 		return
 	}
 	if !guard(w, r) {
@@ -544,7 +555,7 @@ func (s *Service) duplicates(w http.ResponseWriter, r *http.Request) {
 		sourceID = a.CompositeID
 	}
 	if len(a.BlobIDs) > 0 {
-		rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+displayed+` AND a.blob_ids && $2::text[] AND a.id<>$3 AND ($4::text[] IS NULL OR a.rating=ANY($4))`+filter+` ORDER BY a.created_at LIMIT 200`, user(r), a.BlobIDs, sourceID, ratings, []string(groups))
+		rows, err := s.DB.Query(r.Context(), selectAsset+`WHERE `+displayed+` AND a.blob_ids && $2::text[] AND a.id<>$3 AND ($4::text[] IS NULL OR a.rating=ANY($4))`+filter+` AND ($6::bool[] IS NULL OR (cardinality(a.characters)>0)=ANY($6)) ORDER BY a.created_at LIMIT 200`, user(r), a.BlobIDs, sourceID, ratings, []string(groups), hasCharacter)
 		if err != nil {
 			platform.RespondError(w, err)
 			return

@@ -8,6 +8,9 @@ export const ratings = [
 export type Rating = (typeof ratings)[number];
 export const ratingLabel = (rating: Rating) =>
   rating === 'unrated' ? '未判定' : rating;
+export const characterPresences = [true, false] as const;
+export const characterPresenceLabel = (hasCharacter: boolean) =>
+  hasCharacter ? 'あり' : 'なし';
 
 export type Asset = {
   aliases?: string[];
@@ -84,6 +87,7 @@ export type SearchContext = {
   character?: string;
   source?: Asset;
   ratings?: Rating[];
+  hasCharacter?: boolean[];
   sort?: AssetSort;
 };
 export type View = 'list' | 'grid' | 'detailed-grid';
@@ -110,6 +114,11 @@ export const kinds: { id: Kind; label: string }[] = [
 ];
 export const pageSize = 200;
 export const allFiles: SearchContext = { mode: 'keyword', query: '' };
+
+export function matchesCharacterPresence(asset: Asset, selected?: boolean[]) {
+  if (!selected) return true;
+  return selected.includes((asset.characters?.length ?? 0) > 0);
+}
 
 export function kindOf(asset: Asset): Kind {
   if (asset.series_kind) return 'series';

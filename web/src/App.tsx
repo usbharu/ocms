@@ -34,6 +34,8 @@ import {
   type AssetChanges,
   type AssetSort,
   allFiles,
+  characterPresenceLabel,
+  characterPresences,
   type HashStatus,
   type Job,
   type Kind,
@@ -42,6 +44,7 @@ import {
   type LibrarySort,
   type Me,
   type Mode,
+  matchesCharacterPresence,
   pageSize,
   type Recommendation,
   type Rendition,
@@ -238,6 +241,9 @@ export function App() {
         const params = new URLSearchParams({
           kind: nextKind,
           ...(next.ratings ? { ratings: next.ratings.join(',') } : {}),
+          ...(next.hasCharacter
+            ? { has_character: next.hasCharacter.join(',') }
+            : {}),
           ...(reuse ? { session_id: reuse, page: String(nextPage) } : {}),
         });
         res = await request(`/api/v1/recommendations?${params}`);
@@ -251,6 +257,8 @@ export function App() {
         for (const id of next.groupIds ?? []) params.append('group_id', id);
         if (next.favorites) params.set('favorites', 'true');
         if (next.ratings) params.set('ratings', next.ratings.join(','));
+        if (next.hasCharacter)
+          params.set('has_character', next.hasCharacter.join(','));
         res = await request(
           `/api/v1/assets/${next.source.asset_id}/${next.mode === 'recommendation' ? 'recommendations' : next.mode === 'perceptual' ? 'similar' : 'duplicates'}${params.size ? `?${params}` : ''}`,
         );
@@ -274,6 +282,7 @@ export function App() {
                 ? undefined
                 : [nextKind === 'document' ? 'pdf' : nextKind],
             ratings: next.ratings,
+            ...(next.hasCharacter ? { has_character: next.hasCharacter } : {}),
             ...(next.favorites ? { favorites: true } : {}),
           }),
         });
@@ -284,6 +293,8 @@ export function App() {
         if (next.tag) params.set('tag', next.tag);
         if (next.character) params.set('character', next.character);
         if (next.ratings) params.set('ratings', next.ratings.join(','));
+        if (next.hasCharacter)
+          params.set('has_character', next.hasCharacter.join(','));
         if (next.sort) params.set('sort', next.sort);
         params.set('limit', String(pageSize));
         params.set('offset', String((nextPage - 1) * pageSize));
@@ -320,7 +331,9 @@ export function App() {
         const count = res.assets.filter(
           (asset) =>
             (nextKind === 'all' || kindOf(asset) === nextKind) &&
-            (!next.ratings || next.ratings.includes(asset.rating ?? 'unrated')),
+            (!next.ratings ||
+              next.ratings.includes(asset.rating ?? 'unrated')) &&
+            matchesCharacterPresence(asset, next.hasCharacter),
         ).length;
         const lastPage = Math.max(1, Math.ceil(count / pageSize));
         if (nextPage > lastPage) {
@@ -576,7 +589,9 @@ export function App() {
         previous.context.personalized &&
         previous.kind === route.kind &&
         JSON.stringify(previous.context.ratings) ===
-          JSON.stringify(next.ratings)
+          JSON.stringify(next.ratings) &&
+        JSON.stringify(previous.context.hasCharacter) ===
+          JSON.stringify(next.hasCharacter)
       ) {
         next = { ...next, sessionId: previous.context.sessionId };
       }
@@ -1053,6 +1068,7 @@ export function App() {
         query: '',
         source: selected,
         ratings: context.ratings,
+        hasCharacter: context.hasCharacter,
         favorites: context.favorites,
         groupIds: context.groupIds,
       },
@@ -1070,6 +1086,7 @@ export function App() {
       query: '',
       source: selected,
       ratings: context.ratings,
+      hasCharacter: context.hasCharacter,
     });
   }
 
@@ -1096,9 +1113,11 @@ export function App() {
       assets.filter(
         (a) =>
           (kind === 'all' || kindOf(a) === kind) &&
-          (!context.ratings || context.ratings.includes(a.rating ?? 'unrated')),
+          (!context.ratings ||
+            context.ratings.includes(a.rating ?? 'unrated')) &&
+          matchesCharacterPresence(a, context.hasCharacter),
       ),
-    [assets, kind, context.ratings],
+    [assets, kind, context.ratings, context.hasCharacter],
   );
   const isResult = Boolean(
     (context.query && !context.tag && !context.character) || context.source,
@@ -1360,7 +1379,8 @@ export function App() {
         context.personalized ||
         context.sort === 'updated_desc' ||
         context.sort === 'updated_asc' ||
-        (context.ratings && changes.rating !== undefined),
+        (context.ratings && changes.rating !== undefined) ||
+        (context.hasCharacter && changes.characters !== undefined),
     );
     if (
       affectsResults &&
@@ -1639,6 +1659,42 @@ export function App() {
                         }}
                       />
                       {ratingLabel(rating)}
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset className="rating-filter">
+                  <legend>キャラクター属性</legend>
+                  {characterPresences.map((hasCharacter) => (
+                    <label key={String(hasCharacter)}>
+                      <input
+                        type="checkbox"
+                        checked={
+                          !context.hasCharacter ||
+                          context.hasCharacter.includes(hasCharacter)
+                        }
+                        onChange={(event) => {
+                          const selected = context.hasCharacter ?? [
+                            ...characterPresences,
+                          ];
+                          const nextSelected = event.target.checked
+                            ? [...selected, hasCharacter]
+                            : selected.filter(
+                                (value) => value !== hasCharacter,
+                              );
+                          const nextValues = characterPresences.filter(
+                            (value) => nextSelected.includes(value),
+                          );
+                          const next = {
+                            ...context,
+                            hasCharacter:
+                              nextValues.length === characterPresences.length
+                                ? undefined
+                                : nextValues,
+                          };
+                          goCollection(next, 1, kind);
+                        }}
+                      />
+                      {characterPresenceLabel(hasCharacter)}
                     </label>
                   ))}
                 </fieldset>

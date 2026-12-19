@@ -2,6 +2,7 @@ import {
   type AssetHit,
   type AssetSort,
   assetSorts,
+  characterPresences,
   type Kind,
   kinds,
   type Mode,
@@ -91,6 +92,26 @@ export function parseRoute(pathname: string, search: string): RouteState {
         : ratings.some((rating) => rawRatings.split(',').includes(rating))
           ? ratings.filter((rating) => rawRatings.split(',').includes(rating))
           : undefined;
+  const rawHasCharacter = params.get('has_character');
+  const hasCharacterValues: string[] =
+    rawHasCharacter === null ? [] : rawHasCharacter.split(',');
+  const parsedHasCharacter =
+    rawHasCharacter === null
+      ? undefined
+      : rawHasCharacter === 'none'
+        ? []
+        : hasCharacterValues.length > 0 &&
+            hasCharacterValues.every(
+              (value) => value === 'true' || value === 'false',
+            )
+          ? characterPresences.filter((value) =>
+              hasCharacterValues.includes(value ? 'true' : 'false'),
+            )
+          : undefined;
+  const hasCharacter =
+    parsedHasCharacter?.length === characterPresences.length
+      ? undefined
+      : parsedHasCharacter;
   const rawSort = params.get('sort');
   const sort = assetSorts.some((item) => item.id === rawSort)
     ? (rawSort as AssetSort)
@@ -161,6 +182,7 @@ export function parseRoute(pathname: string, search: string): RouteState {
         selectedRatings?.length === ratings.length
           ? undefined
           : selectedRatings,
+      hasCharacter,
       sort:
         section === 'library' || section === 'groups' || section === 'favorites'
           ? sort
@@ -217,6 +239,16 @@ export function collectionURL(
       'ratings',
       context.ratings.length
         ? ratings.filter((r: Rating) => context.ratings?.includes(r)).join(',')
+        : 'none',
+    );
+  if (context.hasCharacter && context.hasCharacter.length !== 2)
+    params.set(
+      'has_character',
+      context.hasCharacter.length
+        ? characterPresences
+            .filter((value) => context.hasCharacter?.includes(value))
+            .map(String)
+            .join(',')
         : 'none',
     );
   if (page > 1) params.set('page', String(page));

@@ -142,6 +142,11 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_RATING")
 		return
 	}
+	hasCharacter, err := contracts.ParseCharacterPresence(r.URL.Query())
+	if err != nil {
+		platform.Error(w, 400, "INVALID_CHARACTER_PRESENCE")
+		return
+	}
 	groups, err := contracts.NormalizeGroupIDs(r.URL.Query()["group_id"])
 	if err != nil {
 		platform.Error(w, 400, "INVALID_GROUP")
@@ -198,7 +203,7 @@ func (s *Service) recommendations(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, asset := range authorized.Assets {
-			if contracts.MatchesRating(asset.Rating, ratings) {
+			if contracts.MatchesRating(asset.Rating, ratings) && contracts.MatchesCharacterPresence(asset.Characters, hasCharacter) {
 				assets = append(assets, asset)
 			}
 		}

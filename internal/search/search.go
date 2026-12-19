@@ -55,15 +55,16 @@ type candidate struct {
 	rank          float64
 }
 type query struct {
-	GroupID   contracts.GroupIDs `json:"group_id,omitempty"`
-	GroupIDs  contracts.GroupIDs `json:"group_ids,omitempty"`
-	Favorites bool               `json:"favorites"`
-	Query     string             `json:"query"`
-	Mode      string             `json:"mode"`
-	Limit     int                `json:"limit"`
-	Types     []string           `json:"media_types"`
-	AssetID   string             `json:"asset_id,omitempty"`
-	Ratings   []string           `json:"ratings"`
+	GroupID      contracts.GroupIDs `json:"group_id,omitempty"`
+	GroupIDs     contracts.GroupIDs `json:"group_ids,omitempty"`
+	Favorites    bool               `json:"favorites"`
+	Query        string             `json:"query"`
+	Mode         string             `json:"mode"`
+	Limit        int                `json:"limit"`
+	Types        []string           `json:"media_types"`
+	AssetID      string             `json:"asset_id,omitempty"`
+	Ratings      []string           `json:"ratings"`
+	HasCharacter []bool             `json:"has_character"`
 }
 
 func (s *Service) search(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +84,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	in.HasCharacter = contracts.NormalizeCharacterPresence(in.HasCharacter)
 	if in.Limit <= 0 || in.Limit > 200 {
 		in.Limit = 20
 	}
@@ -91,7 +93,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Mode == "perceptual" {
-		s.perceptual(w, r, in.AssetID, in.Limit, in.Favorites, in.Ratings, in.GroupID)
+		s.perceptual(w, r, in.AssetID, in.Limit, in.Favorites, in.Ratings, in.HasCharacter, in.GroupID)
 		return
 	}
 	if in.Mode != "keyword" && in.Mode != "semantic" && in.Mode != "hybrid" {
@@ -117,7 +119,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 		var out struct {
 			Assets []catalog.Asset `json:"assets"`
 		}
-		if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets?q="+url.QueryEscape(in.Query)+"&favorites="+strconv.FormatBool(in.Favorites)+ratingQuery(in.Ratings)+groupQuery(in.GroupID), r.Header.Get("X-Principal"), nil, &out); err != nil {
+		if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/assets?q="+url.QueryEscape(in.Query)+"&favorites="+strconv.FormatBool(in.Favorites)+ratingQuery(in.Ratings)+characterPresenceQuery(in.HasCharacter)+groupQuery(in.GroupID), r.Header.Get("X-Principal"), nil, &out); err != nil {
 			platform.RespondError(w, err)
 			return
 		}
@@ -237,7 +239,7 @@ func (s *Service) respond(w http.ResponseWriter, r *http.Request, in query, cand
 	out := []result{}
 	seen := map[string]bool{}
 	for _, a := range authorized.Assets {
-		if !contracts.MatchesRating(a.Rating, in.Ratings) {
+		if !contracts.MatchesRating(a.Rating, in.Ratings) || !contracts.MatchesCharacterPresence(a.Characters, in.HasCharacter) {
 			continue
 		}
 		_, directMatch := directRanks[a.ID]
@@ -318,6 +320,11 @@ func (s *Service) similar(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_RATING")
 		return
 	}
+	hasCharacter, err := contracts.ParseCharacterPresence(r.URL.Query())
+	if err != nil {
+		platform.Error(w, 400, "INVALID_CHARACTER_PRESENCE")
+		return
+	}
 	favorites := r.URL.Query().Get("favorites")
 	if favorites != "" && favorites != "true" && favorites != "false" {
 		platform.Error(w, 400, "INVALID_FAVORITES")
@@ -328,9 +335,9 @@ func (s *Service) similar(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "INVALID_GROUP")
 		return
 	}
-	s.perceptual(w, r, r.PathValue("id"), 20, favorites == "true", ratings, groups)
+	s.perceptual(w, r, r.PathValue("id"), 20, favorites == "true", ratings, hasCharacter, groups)
 }
-func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID string, limit int, favorites bool, ratings []string, group contracts.GroupIDs) {
+func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID string, limit int, favorites bool, ratings []string, hasCharacter []bool, group contracts.GroupIDs) {
 	var a catalog.Asset
 	if assetID == "" {
 		platform.Error(w, 400, "ASSET_REQUIRED")
@@ -357,7 +364,7 @@ func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID str
 		for _, blob := range assetBlobs(a) {
 			delete(hashes, blob)
 		}
-		s.respond(w, r, query{Mode: "perceptual", Limit: limit, Favorites: favorites, Ratings: ratings, GroupID: group}, hashes, nil)
+		s.respond(w, r, query{Mode: "perceptual", Limit: limit, Favorites: favorites, Ratings: ratings, HasCharacter: hasCharacter, GroupID: group}, hashes, nil)
 		return
 	}
 	if a.BlobID == nil {
@@ -416,7 +423,7 @@ func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID str
 			return
 		}
 	}
-	s.respond(w, r, query{Mode: "perceptual", Limit: limit, Favorites: favorites, Ratings: ratings, GroupID: group}, candidates, nil)
+	s.respond(w, r, query{Mode: "perceptual", Limit: limit, Favorites: favorites, Ratings: ratings, HasCharacter: hasCharacter, GroupID: group}, candidates, nil)
 }
 func audioDistance(a, b []int32) float64 {
 	best := 1.0
@@ -577,6 +584,17 @@ func ratingQuery(ratings []string) string {
 		return ""
 	}
 	return "&ratings=" + url.QueryEscape(strings.Join(ratings, ","))
+}
+
+func characterPresenceQuery(selected []bool) string {
+	if selected == nil {
+		return ""
+	}
+	values := make([]string, len(selected))
+	for i, value := range selected {
+		values[i] = strconv.FormatBool(value)
+	}
+	return "&has_character=" + url.QueryEscape(strings.Join(values, ","))
 }
 
 func groupQuery(groups []string) string {

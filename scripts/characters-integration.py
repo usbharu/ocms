@@ -71,6 +71,9 @@ try:
     assert result['total'] == 3 and len(result['assets']) == 2
     assert alice.call('GET', '/api/v1/assets?character=' + quote(a) + '&offset=2')[2]['total'] == 3
     assert alice.call('GET', '/api/v1/assets?character=' + prefix)[2]['total'] == 0
+    assert alice.call('GET', '/api/v1/assets?q=' + quote(prefix) + '&has_character=true')[2]['total'] == 3
+    assert alice.call('GET', '/api/v1/assets?q=' + quote(prefix) + '&has_character=false')[2]['total'] == 0
+    alice.call('GET', '/api/v1/assets?has_character=invalid', expected=400)
     alice.call('PATCH', '/api/v1/assets/' + ids[1], {'characters': [b]})
     assert alice.call('GET', '/api/v1/assets/' + ids[1])[2]['tags'] == [a]
     alice.call('PATCH', '/api/v1/assets/' + ids[2], {'characters': [hidden]}, expected=404)
