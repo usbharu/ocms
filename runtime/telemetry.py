@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from opentelemetry import trace
@@ -26,7 +27,9 @@ HEARTBEAT_INTERVAL_SECONDS = 10.0
 
 
 def instrument(app, service_name='embedding-runtime'):
+    instance_id = os.environ.get('SERVICE_INSTANCE_ID') or f'{socket.gethostname()}:{os.getpid()}'
     resource = Resource.create({'service.name': service_name, 'service.version': '0.2.0',
+        'service.instance.id': instance_id,
         'deployment.environment.name': os.environ.get('DEPLOYMENT_ENVIRONMENT', 'development')})
     tp, lp = TracerProvider(resource=resource), LoggerProvider(resource=resource)
     readers = []
@@ -63,7 +66,7 @@ def instrument(app, service_name='embedding-runtime'):
     async def telemetry(request, call_next):
         if request.url.path == '/healthz':
             return await call_next(request)
-        operation = {'/encode': 'embedding.encode', '/transcribe': 'media.transcribe', '/tag': 'media.tag', '/recommend': 'recommendation.rank'}.get(request.url.path, 'inference.request')
+        operation = {'/encode': 'embedding.encode', '/transcribe': 'media.transcribe', '/tag': 'media.tag', '/faces': 'media.faces', '/recommend': 'recommendation.rank'}.get(request.url.path, 'inference.request')
         with tracer.start_as_current_span(operation, context=extract(dict(request.headers)), kind=trace.SpanKind.SERVER, record_exception=False, set_status_on_exception=False) as span:
             started = time.monotonic()
             status = 500
