@@ -1205,13 +1205,20 @@ export function App() {
   }
 
   function search() {
-    goCollection({
-      mode,
-      query: query.trim(),
-      favorites: section === 'favorites',
-      ratings: context.ratings,
-      groupIds: selectedGroupIds,
-    });
+    const trimmed = query.trim();
+    goCollection(
+      {
+        ...context,
+        mode,
+        query: trimmed,
+        ...(trimmed ? { tag: undefined, character: undefined } : {}),
+        favorites: section === 'favorites',
+        ratings: context.ratings,
+        groupIds: selectedGroupIds,
+      },
+      1,
+      kind,
+    );
   }
 
   function openMetadataFilter(
