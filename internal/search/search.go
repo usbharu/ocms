@@ -124,7 +124,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		direct = out.Assets
-		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,content,page_number,start_ms,end_ms FROM search.passages WHERE content &@~ $1 ORDER BY id LIMIT 1000`, in.Query)
+		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,content,page_number,start_ms,end_ms FROM search.passages WHERE content &@~ $1 ORDER BY pgroonga_score(tableoid,ctid) DESC,id LIMIT 1000`, in.Query)
 		if err != nil {
 			platform.RespondError(w, err)
 			return
@@ -162,7 +162,17 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 			platform.Error(w, 503, "EMBEDDING_INVALID")
 			return
 		}
-		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,page_number,start_ms,end_ms FROM search.embeddings WHERE model_id=$2 AND model_revision=$3 ORDER BY embedding <=> $1::vector LIMIT 1000`, vector, embedding.Model, embedding.Revision)
+		tx, err := s.DB.Begin(r.Context())
+		if err != nil {
+			platform.RespondError(w, err)
+			return
+		}
+		defer tx.Rollback(r.Context())
+		if _, err = tx.Exec(r.Context(), `SELECT set_config('hnsw.ef_search','200',true),set_config('hnsw.iterative_scan','relaxed_order',true)`); err != nil {
+			platform.RespondError(w, err)
+			return
+		}
+		rows, err := tx.Query(r.Context(), `SELECT blob_id,page_number,start_ms,end_ms FROM search.embeddings WHERE model_id=$2 AND model_revision=$3 ORDER BY embedding <=> $1::vector LIMIT 1000`, vector, embedding.Model, embedding.Revision)
 		if err != nil {
 			platform.RespondError(w, err)
 			return
@@ -405,7 +415,17 @@ func (s *Service) perceptual(w http.ResponseWriter, r *http.Request, assetID str
 			return
 		}
 	} else {
-		rows, err := s.DB.Query(r.Context(), `SELECT b.blob_id,min(a.phash <~> b.phash),min(b.page_number),min(b.frame_ms),count(DISTINCT a.ordinal),count(DISTINCT b.ordinal) FROM search.perceptual_hashes a JOIN search.perceptual_hashes b ON a.blob_id<>b.blob_id AND (a.phash <~> b.phash)<=12 WHERE a.blob_id=$1 GROUP BY b.blob_id ORDER BY min(a.phash <~> b.phash) LIMIT 1000`, *a.BlobID)
+		rows, err := s.DB.Query(r.Context(), `SELECT b.blob_id,min(b.distance),min(b.page_number),min(b.frame_ms),count(DISTINCT a.ordinal),count(DISTINCT b.ordinal)
+ FROM search.perceptual_hashes a
+ CROSS JOIN LATERAL (
+  SELECT c.blob_id,c.ordinal,c.page_number,c.frame_ms,(a.phash <~> c.phash) AS distance
+  FROM search.perceptual_hashes c
+  WHERE c.blob_id<>a.blob_id
+  ORDER BY a.phash <~> c.phash
+  LIMIT 200
+ ) b
+ WHERE a.blob_id=$1 AND b.distance<=12
+ GROUP BY b.blob_id ORDER BY min(b.distance) LIMIT 1000`, *a.BlobID)
 		if err != nil {
 			platform.RespondError(w, err)
 			return

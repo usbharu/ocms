@@ -299,9 +299,17 @@ func (s *Service) recommendationHashes(r *http.Request, a catalog.Asset) (map[st
 		}
 		// Keep page/time from the actual closest pair rather than independent minima.
 		rows, err := s.DB.Query(r.Context(), `SELECT blob_id,distance,page_number,frame_ms FROM (
-   SELECT DISTINCT ON (b.blob_id) b.blob_id,(a.phash <~> b.phash) AS distance,b.page_number,b.frame_ms
-   FROM search.perceptual_hashes a JOIN search.perceptual_hashes b ON a.blob_id<>b.blob_id AND (a.phash <~> b.phash)<=12
-   WHERE a.blob_id=$1 ORDER BY b.blob_id,distance,b.ordinal,a.ordinal
+   SELECT DISTINCT ON (b.blob_id) b.blob_id,b.distance,b.page_number,b.frame_ms,b.ordinal
+   FROM search.perceptual_hashes a
+   CROSS JOIN LATERAL (
+    SELECT c.blob_id,c.ordinal,c.page_number,c.frame_ms,(a.phash <~> c.phash) AS distance
+    FROM search.perceptual_hashes c
+    WHERE c.blob_id<>a.blob_id
+    ORDER BY a.phash <~> c.phash
+    LIMIT 200
+   ) b
+   WHERE a.blob_id=$1 AND b.distance<=12
+   ORDER BY b.blob_id,b.distance,b.ordinal
   ) matches ORDER BY distance,blob_id LIMIT 1000`, *a.BlobID)
 		if err != nil {
 			return nil, "", err
