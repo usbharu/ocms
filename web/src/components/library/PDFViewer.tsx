@@ -33,6 +33,8 @@ export default function PDFViewer({
   const [loading, setLoading] = useState(true);
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const initialPageRef = useRef(initialPage);
+  initialPageRef.current = initialPage;
   const [size, setSize] = useState({ width: 1, height: 1 });
 
   useEffect(() => {
@@ -53,7 +55,7 @@ export default function PDFViewer({
       .then((pdf) => {
         if (active) {
           setDocument(pdf);
-          setPage(Math.max(1, Math.min(initialPage, pdf.numPages)));
+          setPage(Math.max(1, Math.min(initialPageRef.current, pdf.numPages)));
         }
       })
       .catch(() => {
@@ -66,7 +68,12 @@ export default function PDFViewer({
       active = false;
       void task.destroy();
     };
-  }, [url, initialPage]);
+  }, [url]);
+
+  useEffect(() => {
+    if (!document) return;
+    setPage(Math.max(1, Math.min(initialPage, document.numPages)));
+  }, [initialPage, document]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -98,10 +105,11 @@ export default function PDFViewer({
           size.width / base.width,
           size.height / base.height,
         );
-        // Bound canvas memory independently from zoom and device pixel ratio.
+        // Zoom is applied with a CSS transform so pinch gestures never force a
+        // full canvas re-render. Keep a bounded HiDPI backing store instead.
         const density = Math.min(
-          window.devicePixelRatio * zoom,
-          3,
+          window.devicePixelRatio,
+          2,
           Math.sqrt(16000000 / (base.width * base.height * fit * fit)),
         );
         const viewport = pdfPage.getViewport({ scale: fit * density });
@@ -123,7 +131,7 @@ export default function PDFViewer({
       active = false;
       render?.cancel();
     };
-  }, [document, page, size, zoom]);
+  }, [document, page, size]);
 
   return (
     <div className="pdf-viewer">
