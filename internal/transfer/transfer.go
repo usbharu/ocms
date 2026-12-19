@@ -179,6 +179,14 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request) {
 	}
 	s.serveBlob(w, r, a, principal)
 }
+func setMediaHeaders(w http.ResponseWriter, mime string) {
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Serve user-uploaded bytes as an inert sandbox even if a legacy row has
+	// an active media type.
+	w.Header().Set("Content-Security-Policy", "sandbox")
+}
+
 func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.Asset, principal string) {
 	ctx, endSpan := platform.Span(r.Context(), "transfer.decrypt_range")
 	defer endSpan()
@@ -223,7 +231,7 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.As
 		if cacheable {
 			w.Header().Set("Cache-Control", "private, no-cache")
 		}
-		w.Header().Set("Content-Type", a.MIME)
+		setMediaHeaders(w, a.MIME)
 		w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 		return
 	}
@@ -260,12 +268,11 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.As
 		}
 		defer object.Close()
 	}
-	w.Header().Set("Content-Type", a.MIME)
+	setMediaHeaders(w, a.MIME)
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	if cacheable {
 		w.Header().Set("Cache-Control", "private, no-cache")
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if partial {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 		w.WriteHeader(206)

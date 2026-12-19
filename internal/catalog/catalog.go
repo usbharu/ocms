@@ -127,7 +127,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	if !platform.Decode(w, r, &in) {
 		return
 	}
-	if strings.TrimSpace(in.Filename) == "" || len(in.Filename) > 1024 || in.Size < 0 || in.Size > s.MaxSize || !(strings.HasPrefix(in.MIME, "image/") || strings.HasPrefix(in.MIME, "video/") || strings.HasPrefix(in.MIME, "audio/") || in.MIME == "application/pdf") {
+	if strings.TrimSpace(in.Filename) == "" || len(in.Filename) > 1024 || in.Size < 0 || in.Size > s.MaxSize || !contracts.ValidMediaMIME(in.MIME) {
 		platform.Error(w, 400, "MEDIA_UNSUPPORTED")
 		return
 	}

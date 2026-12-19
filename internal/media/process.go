@@ -12,7 +12,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -233,11 +232,10 @@ func (s *Service) process(ctx context.Context, j contracts.Job) error {
 	header := make([]byte, 512)
 	n, _ := source.Read(header)
 	source.Close()
-	detected := http.DetectContentType(header[:n])
-	if strings.HasPrefix(mime, "image/") && !strings.HasPrefix(detected, "image/") {
-		return processingError("MIME_MISMATCH")
+	if !contracts.ValidMediaMIME(mime) {
+		return processingError("MEDIA_UNSUPPORTED")
 	}
-	if mime == "application/pdf" && !bytes.HasPrefix(header[:n], []byte("%PDF-")) {
+	if !contracts.ValidMediaMagic(mime, header[:n]) {
 		return processingError("MIME_MISMATCH")
 	}
 	index := contracts.Index{BlobID: j.BlobID}
