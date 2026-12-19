@@ -57,8 +57,9 @@ func commonFavoriteLabels(favorites map[string]bool, labels []string) []string {
 }
 
 type personalConditions struct {
-	Kind    string   `json:"kind"`
-	Ratings []string `json:"ratings"`
+	Kind         string   `json:"kind"`
+	Ratings      []string `json:"ratings"`
+	HasCharacter []bool   `json:"has_character"`
 }
 
 func recommendationFeatures(tags, characters []string) []string {
@@ -164,7 +165,7 @@ func personalCandidates(cache personalCache, conditions personalConditions) ([]c
 				duplicate = true
 			}
 		}
-		if a.Favorite || duplicate || (conditions.Kind != "all" && kind != conditions.Kind) || !contracts.MatchesRating(a.Rating, conditions.Ratings) {
+		if a.Favorite || duplicate || (conditions.Kind != "all" && kind != conditions.Kind) || !contracts.MatchesRating(a.Rating, conditions.Ratings) || !contracts.MatchesCharacterPresence(a.Characters, conditions.HasCharacter) {
 			continue
 		}
 		allowed[a.ID] = true
@@ -196,6 +197,11 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 	if ratings != nil {
 		sort.Strings(ratings)
 	}
+	hasCharacter, err := contracts.ParseCharacterPresence(r.URL.Query())
+	if err != nil {
+		platform.Error(w, 400, "INVALID_CHARACTER_PRESENCE")
+		return
+	}
 	kind := r.URL.Query().Get("kind")
 	if kind == "" {
 		kind = "all"
@@ -223,7 +229,7 @@ func (s *Service) personalRecommendations(w http.ResponseWriter, r *http.Request
 		platform.Error(w, 400, "SESSION_REQUIRED")
 		return
 	}
-	conditions := personalConditions{Kind: kind, Ratings: ratings}
+	conditions := personalConditions{Kind: kind, Ratings: ratings, HasCharacter: hasCharacter}
 	conditionJSON, _ := json.Marshal(conditions)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()

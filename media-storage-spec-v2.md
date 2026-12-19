@@ -777,6 +777,8 @@ Asset応答の `rating` は `general`・`sensitive`・`questionable`・`explicit
 
 一覧・完全一致・知覚類似・推薦のGET APIは `ratings=general,sensitive` のようなカンマ区切り条件を受け付け、`POST /api/v1/search` は同名の文字列配列を受け付ける。省略・JSONのnullは全段階、空文字列・空配列は0件とする。不正値は400で拒否する。Catalogの認可を保ち、件数・結果上限・ページ分割の前にAsset単位で条件を適用する。タグ・キャラクター・種類の条件とはANDで結合する。
 
+一覧・完全一致・知覚類似・関連コンテンツ・おすすめのGET APIは `has_character=true` または `has_character=false`（カンマ区切りで両方）を受け付け、`POST /api/v1/search` は同名の真偽値配列を受け付ける。省略・JSONのnullはキャラクター属性の有無を問わず、空文字列・空配列は0件、`true` は1件以上のキャラクターを持つAsset、`false` は持たないAssetだけを返す。不正値・重複パラメータは400とする。Catalogの認可を保ち、件数・結果上限・ページ分割の前にAsset単位で条件を適用し、他の条件とはANDで結合する。`GET /api/v1/recommendations` も同じ条件を受け付け、推薦セッションの条件に含める。
+
 キャラクター一覧API `GET /api/v1/characters?q=...&sort=...&group_id=...` は `{characters: [{name, asset_count, icon_asset_id?}], links: [{source, target, asset_count}], total}` を返す。検索・ACL・件数・共起・上限・並べ替えはタグ一覧と同じ規則で、キャラクターの関連テーブルだけを集計する。`icon_asset_id` は閲覧可能な代表画像がない場合に省略する。`GET /api/v1/characters/icon?name=...` は `{icon_asset_id?}` を返し、未認証は401、`name` の欠落・空・256バイト超・重複は400とする。Asset応答には独立した `characters: ["character_name"]` を含める。`PATCH /api/v1/assets/{assetId}` の `characters` はそのAssetのキャラクター全件を置き換え、省略時は保持する。空配列で全件削除する。Asset一覧の `character` は完全一致条件で、`tag` と併用時は両方に一致するAssetだけを返す。
 
 タグ一覧API `GET /api/v1/tags` は `q` によるタグ名の大文字小文字を区別しない部分一致検索と、`sort`（`count`・`added_desc`・`added_asc`、既定 `count`）と任意の `group_id` を受け付ける。`group_id` は§10.6の規則で対象Assetを絞る。Catalogが閲覧可能かつ未削除のAssetだけを集計し、同じAsset内の重複タグは1件として数える。空白だけのタグは除外し、その他のタグ名は保存値のまま区別する。被リンク数はタグが付いたAsset数とする。ACLを適用した後にAsset単位で集計し、読み取り時のBlob横断統合は行わない。
@@ -822,6 +824,7 @@ Content-Type: application/json
   "mode": "hybrid",
   "media_types": ["image", "video"],
   "ratings": ["general", "sensitive"],
+  "has_character": [true],
   "limit": 20
 }
 ```
@@ -893,23 +896,23 @@ Catalogの `GET /internal/recommendation-dataset?fingerprint=...` は、要求�
 | Searchの保存先 | 内容と有効期間 |
 |---|---|
 | `recommendation_cache` | 主体ごとの入力指紋、エンジン版、お気に入りと採点済み候補の認可済み特徴、状態、候補IDと類似度。24時間 |
-| `recommendation_sessions` | 主体、入力指紋、エンジン版、種類・レーティング条件、状態、抽選済みIDとスコア。30分 |
+| `recommendation_sessions` | 主体、入力指紋、エンジン版、種類・レーティング・キャラクター属性条件、状態、抽選済みIDとスコア。30分 |
 | `recommendation_history` | 推薦応答の先頭24件。過去24時間の直近3回を抽選に利用 |
 
 マイグレーション009でこれらのテーブルと索引を追加し、書き込みは `search_app` に限定する。キャッシュは指紋・エンジン版・期限が一致する場合だけ再利用する。キャッシュ利用でもCatalogの指紋確認とページごとの再認可を行う。期限切れセッションと古い表示履歴は、その主体の次回正常要求で回収する。キャッシュは主体ごとに1行を更新する。
 
-Searchは種類・レーティング条件を適用してから最大200件を重複なしで順次抽選する。選択重みは `類似度² × max(0.1, 1 − 選択済み候補との最大Jaccard係数)` とし、直近3回の先頭24件に含まれるAssetはさらに0.25倍にする。Jaccard係数は種類を区別したタグ・キャラクターの集合で計算する。要求ごとに暗号学的乱数で抽選器を初期化し、候補が24件以上で直前と先頭24件の並びが同じ場合は、最大3回の抽選で確定する。候補不足による再表示は許容する。表示順は抽選順とし、類似度順に戻さない。
+Searchは種類・レーティング・キャラクター属性条件を適用してから最大200件を重複なしで順次抽選する。選択重みは `類似度² × max(0.1, 1 − 選択済み候補との最大Jaccard係数)` とし、直近3回の先頭24件に含まれるAssetはさらに0.25倍にする。Jaccard係数は種類を区別したタグ・キャラクターの集合で計算する。要求ごとに暗号学的乱数で抽選器を初期化し、候補が24件以上で直前と先頭24件の並びが同じ場合は、最大3回の抽選で確定する。候補不足による再表示は許容する。表示順は抽選順とし、類似度順に戻さない。
 
 ```http
-GET /api/v1/recommendations?kind=image&ratings=general,sensitive
-GET /api/v1/recommendations?kind=image&ratings=general,sensitive&session_id=<session-id>&page=2
+GET /api/v1/recommendations?kind=image&ratings=general,sensitive&has_character=true
+GET /api/v1/recommendations?kind=image&ratings=general,sensitive&has_character=true&session_id=<session-id>&page=2
 ```
 
 ```json
 {"status":"ready","session_id":"<session-id>","page":1,"total":30,"assets":[{"asset_id":"<asset-id>","score":82.1,"common_tags":["landscape"],"common_characters":[]}]}
 ```
 
-各結果は通常のAsset項目も含む。`score` はコサイン類似度の100倍であり、確率ではない。新規要求は必ず新しいセッションを作り、`session_id` 付き要求は保存した並びの200件単位のページを返す。`page` は1〜9、セッション省略時は1のみ。種類は `all`（既定）・`image`・`video`・`audio`・`document`。レーティングは既存の省略・空・不正値の規則を適用し、学習対象には影響させない。候補上位1,000件を超えた全ライブラリの順位や推薦品質は保証しない。
+各結果は通常のAsset項目も含む。`score` はコサイン類似度の100倍であり、確率ではない。新規要求は必ず新しいセッションを作り、`session_id` 付き要求は保存した並びの200件単位のページを返す。`page` は1〜9、セッション省略時は1のみ。種類は `all`（既定）・`image`・`video`・`audio`・`document`。レーティングとキャラクター属性は既存の省略・空・不正値の規則を適用し、学習対象には影響させない。候補上位1,000件を超えた全ライブラリの順位や推薦品質は保証しない。
 
 他主体・期限切れのセッションは409 `RECOMMENDATION_SESSION_EXPIRED`、条件・特徴・お気に入り・閲覧可能範囲・エンジン版が変わったセッションは409 `RECOMMENDATION_SESSION_STALE` とし、再生成を求める。応答前に指紋を再確認し、取得中の変更でも古い件数や理由を返さない。依存障害は503で、情報不足・候補0件と区別する。Searchは要求全体を30秒で打ち切り、同一主体の競合要求は503とする。推薦エンジンの計算は同時1件で、実行中の追加計算要求は503とする。タグ・入力指紋・推薦セッションID・プロファイルはログやTraceへ記録しない。
 
@@ -995,7 +998,7 @@ Upload Session作成時の任意の `group_id` は、省略またはdefaultな�
 - 本番SPAはWeb App Manifest、192/512pxの通常・maskableアイコン、Apple touch iconを提供し、対応ブラウザでstandalone表示としてインストールできる。HTTPS（ローカル開発ではlocalhost）を前提とする。
 - Service Workerはホームや既知の画面URLへのナビゲーションが通信失敗した場合に公開のオフライン案内と再読み込み操作を表示する。Cache Storageへ保存するのは案内HTMLとCSSのみとし、API・認証・メディア要求を介入対象にせず、認証済み応答や検索結果を永続化しない。オフラインの閲覧・検索・アップロードは対象外とする。更新時は既存クライアントの終了後にWorkerを切り替え、旧バージョンの案内キャッシュを回収する。
 - BrowserRouterによるパスベースのSPAルーティングを使う。主要画面は `/library`・`/series`・`/tags`・`/characters`・`/favorites`・`/recommendations`、共通ファイル詳細は `/assets/{asset_id}`、全画面閲覧は `/assets/{asset_id}/view` とする。`/` は `/library` へ置換遷移する。詳細・閲覧の `from` は `library`・`favorites`・`recommendations`（省略時 `library`）から元の一覧を指定する。
-- 確定済みの検索・絞り込み・ページを `q`・`mode`・`tag`・`character`・`kind`・`ratings`・`page`・`sort`・`group_id`（複数可）、比較元を `source` に保持する。既定値は省略し、レーティング未選択は `ratings=none` で表す。タグ・キャラクター画面は `q`・`sort`・`view`（`list`・`cloud`・`graph`、既定 `cloud`）・`group_id`（複数可）を使う。タグ名入力のURL更新は200ms後の履歴置換とする。検索方式の未確定入力、アップロード処理、可視化の座標・ズームはURLへ含めない。
+- 確定済みの検索・絞り込み・ページを `q`・`mode`・`tag`・`character`・`kind`・`ratings`・`has_character`・`page`・`sort`・`group_id`（複数可）、比較元を `source` に保持する。既定値は省略し、レーティング未選択は `ratings=none`、キャラクター属性未選択は `has_character=none` で表す。タグ・キャラクター画面は `q`・`sort`・`view`（`list`・`cloud`・`graph`、既定 `cloud`）・`group_id`（複数可）を使う。タグ名入力のURL更新は200ms後の履歴置換とする。検索方式の未確定入力、アップロード処理、可視化の座標・ズームはURLへ含めない。
 - 画面・検索・絞り込み・ページ・詳細・閲覧の開始はブラウザ履歴に追加し、全画面の連続ファイル移動は置換する。関連コンテンツの戻る操作は探索元の履歴へ戻る。タブ内で取得結果・推薦セッション・未送信の検索入力を履歴エントリーへ対応づけ、認証主体が変われば破棄する。共有URLや再読み込みでは最新のデータを取得し、個人向けおすすめは先頭ページから新しいセッションを開始する。選択ファイルは維持し、セッションIDはURLへ含めない。
 - BFFは既知の画面パスのGET・HEADでSPAを配信する。未知の画面は404で案内を表示し、API・認証エンドポイント・静的ファイルの失敗をHTMLへ置換しない。OIDCの `return_to` は既知のローカル画面パスだけを認証flowへ保存し、成功後に復元する。外部URL・バックスラッシュ・制御文字を拒否し、復帰先・検索クエリはログ・Traceへ出力しない。詳細・比較元は既存APIで認可し、削除・未許可を共通の見つからない表示、通信失敗を再試行可能な表示にする。
 
@@ -1009,6 +1012,7 @@ Upload Session作成時の任意の `group_id` は、省略またはdefaultな�
 - 一覧は1ページ200件とし、前後のページ移動と表示範囲・件数を表示する。通常一覧はAPIからページ単位で取得し、検索・比較は取得済み結果をページ分割する。検索・比較APIの既存の結果上限は維持する。検索・種類・比較元の変更時は先頭ページへ戻す。ライブラリ・グループ・タグ／キャラクター絞り込み・お気に入りの一覧には、追加日時と更新日時の新しい順・古い順を選ぶ並べ替えを設ける。お気に入りの既定は登録が新しい順とし、検索・類似・完全一致・おすすめは関連度順のため並べ替えを表示しない。並べ替えの変更時は先頭ページへ戻し、`sort` としてURLと履歴に保持する。
 - タグ・キャラクター画面の一覧・ワードクラウド・グラフには、被リンク数の多い順（既定）と、そのラベルを持つAssetの追加が新しい順・古い順の並べ替えを設ける。ワードクラウドの文字サイズとグラフの円の大きさは、並べ替え後の配列順ではなく被リンク数で決める。
 - 検索条件に4段階と未判定のチェックボックスを設け、既定ではすべてオンとする。詳細パネルでレーティングの確認・手動設定を行う。リスト・グリッド・詳細グリッドでは `sensitive`・`questionable`・`explicit` に共通の「R-18」を表示し、`general` と未判定には付けない。未判定をgeneralと見なさず、詳細と検索条件では区別する。
+- 検索条件にキャラクター属性の「あり」「なし」チェックボックスを設け、既定では両方をオンとする。キャラクターを1件以上持つAssetと持たないAssetを個別に絞り込み、両方オフの場合は0件とする。詳細パネルでキャラクターを編集して条件の一致が変わった場合は一覧を再取得する。
 - 幅800pxを超える画面のファイル詳細はスクロールに追従し、長い内容は詳細内でスクロールする。幅800px以下では一覧の上に表示する。
 - 動画はブラウザ標準の`<video controls>`と認証済みURLを利用する。`preload="metadata"`を基本とし、MP4 + Rangeで再生・シークする。
 - 音声は`<audio controls>`、画像の詳細はプレビューURL、PDFの詳細はページプレビューを使う。
