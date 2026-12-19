@@ -65,17 +65,19 @@ export function apiRequest<T = unknown>(
 ): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const pathOnly = path.split('?')[0];
-  if (
+  const mutatesGroups =
     method !== 'GET' &&
-    (pathOnly === '/api/v1/groups' || pathOnly.startsWith('/api/v1/groups/'))
-  ) {
-    clearApiCache();
-  }
+    (pathOnly === '/api/v1/groups' || pathOnly.startsWith('/api/v1/groups/'));
+  if (mutatesGroups) clearApiCache();
   const cacheable =
     method === 'GET' &&
     !init.signal &&
     (pathOnly === '/api/v1/groups' || pathOnly.startsWith('/api/v1/groups/'));
-  if (!cacheable) return fetchRequest(path, init, csrf) as Promise<T>;
+  if (!cacheable) {
+    const request = fetchRequest(path, init, csrf) as Promise<T>;
+    if (!mutatesGroups) return request;
+    return request.finally(() => clearApiCache());
+  }
   const key = `${csrf}:${path}`;
   const now = Date.now();
   const hit = groupCache.get(key);
