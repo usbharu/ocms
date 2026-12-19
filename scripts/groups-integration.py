@@ -41,7 +41,7 @@ try:
     for key, path in [('GOPATH', 'go'), ('GOMODCACHE', 'go-mod'), ('GOCACHE', 'go-build')]:
         env.setdefault(key, str(root / '.cache' / path))
     subprocess.run(['go', 'test', '-race', './internal/catalog', './internal/search',
-                    '-run', 'Test(GroupsDatabase|SeriesDatabase|ContentRatingsDatabase|PersonalRecommendationsDatabase|KeywordSearchWithSemanticSearchDisabledDatabase)$'],
+                    '-run', 'Test(GroupsDatabase|GroupPreviewAssetsDatabase|SeriesDatabase|ContentRatingsDatabase|PersonalRecommendationsDatabase|KeywordSearchWithSemanticSearchDisabledDatabase)$'],
                    cwd=root, env=env, check=True)
     print('PASS groups, series and catalog/search database regressions')
 finally:

@@ -13,14 +13,34 @@ const asset = {
 };
 
 async function setup(page: Page) {
+  const coverImages = Array.from(
+    { length: 9 },
+    (_, index) => `preview-${index + 1}`,
+  );
   let groups = [
-    { group_id: 'default', name: 'default', builtin: true },
-    { group_id: 'all', name: 'all', builtin: true },
-    { group_id: groupId, name: '旅行', builtin: false },
+    {
+      group_id: 'default',
+      name: 'default',
+      builtin: true,
+      preview_asset_ids: [coverImages[0]],
+    },
+    {
+      group_id: 'all',
+      name: 'all',
+      builtin: true,
+      preview_asset_ids: [],
+    },
+    {
+      group_id: groupId,
+      name: '旅行',
+      builtin: false,
+      preview_asset_ids: coverImages,
+    },
   ];
   let ids = ['default', 'all', groupId];
   const scopes: (string | string[])[] = [];
   const uploads: { group_id?: string }[] = [];
+  const groupQueries: string[] = [];
   await page.route('**/auth/config', (route) =>
     route.fulfill({ json: { development: true } }),
   );
@@ -33,6 +53,7 @@ async function setup(page: Page) {
         json: { principal_id: 'demo', csrf_token: 'test' },
       });
     if (path === '/api/v1/groups') {
+      groupQueries.push(url.search);
       if (req.method() === 'POST') {
         groups = [
           ...groups,
@@ -40,6 +61,7 @@ async function setup(page: Page) {
             group_id: '33333333-3333-4333-8333-333333333333',
             name: req.postDataJSON().name,
             builtin: false,
+            preview_asset_ids: [],
           },
         ];
         return route.fulfill({ status: 201, json: groups.at(-1) });
@@ -96,7 +118,12 @@ async function setup(page: Page) {
       return route.fulfill({ json: asset });
     return route.fulfill({ json: {} });
   });
-  return { scopes, uploads, membership: () => ids };
+  return {
+    scopes,
+    uploads,
+    groupQueries,
+    membership: () => ids,
+  };
 }
 
 for (const width of [1440, 390]) {
@@ -104,17 +131,37 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     const state = await setup(page);
     await page.goto('/groups');
+    await expect
+      .poll(() => state.groupQueries.at(-1))
+      .toContain('include=previews');
     await expect(
       page.getByRole('heading', { name: 'グループ', exact: true }),
     ).toBeVisible();
     await page.getByLabel('グループ名', { exact: true }).fill('資料');
     await page.getByRole('button', { name: '作成', exact: true }).click();
+    const travelCard = page
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('link', { name: '旅行', exact: true }) });
+    await expect(travelCard.locator('.group-cover-cell')).toHaveCount(9);
+    await expect(travelCard.locator('.group-cover img')).toHaveCount(9);
+    await expect(
+      travelCard.locator('.group-cover img').first(),
+    ).toHaveAttribute('src', '/api/v1/assets/preview-1/preview');
+    const defaultCard = page.getByRole('listitem').filter({
+      has: page.getByRole('link', { name: 'default', exact: true }),
+    });
+    await expect(defaultCard.locator('.group-cover-cell')).toHaveCount(9);
+    await expect(defaultCard.locator('.group-cover img')).toHaveCount(1);
     await expect(
       page.getByRole('link', { name: '資料', exact: true }),
     ).toBeVisible();
-    const row = page
-      .getByRole('listitem')
-      .filter({ has: page.getByRole('link', { name: '旅行', exact: true }) });
+    await expect(
+      page
+        .getByRole('listitem')
+        .filter({ has: page.getByRole('link', { name: '資料', exact: true }) })
+        .locator('.group-cover img'),
+    ).toHaveCount(0);
+    const row = travelCard;
     await row.getByRole('button', { name: '改名' }).click();
     await row.getByLabel('グループ名').fill('旅の写真');
     await row.getByRole('button', { name: '保存', exact: true }).click();

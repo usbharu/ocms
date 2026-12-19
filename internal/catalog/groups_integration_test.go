@@ -18,6 +18,139 @@ import (
 	"ocms/internal/search"
 )
 
+func TestGroupPreviewAssetsDatabase(t *testing.T) {
+	dsn := os.Getenv("OCMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires disposable OCMS_TEST_DATABASE_URL")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	principal := func() string {
+		t.Helper()
+		var id string
+		if err := db.QueryRow(ctx, `INSERT INTO catalog.principals(oidc_issuer,oidc_subject) VALUES('group-preview-test',gen_random_uuid()::text) RETURNING id`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	owner, other := principal(), principal()
+	defer func() {
+		exec(`DELETE FROM catalog.assets WHERE owner_id=ANY($1::uuid[])`, []string{owner, other})
+		exec(`DELETE FROM catalog.principals WHERE id=ANY($1::uuid[])`, []string{owner, other})
+	}()
+	token := strings.Repeat("p", 32)
+	t.Setenv("INTERNAL_TOKEN", token)
+	cat := httptest.NewServer((&catalog.Service{DB: db, MaxSize: 1024}).Handler())
+	defer cat.Close()
+	call := func(method, path string, body any, status int) []byte {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, cat.URL+path, bytes.NewReader(data))
+		req.Header.Set("X-Service-Token", token)
+		req.Header.Set("X-Principal", owner)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var b bytes.Buffer
+		b.ReadFrom(res.Body)
+		if res.StatusCode != status {
+			t.Fatalf("%s %s: got %d want %d (%s)", method, path, res.StatusCode, status, b.String())
+		}
+		return b.Bytes()
+	}
+	group := func(name string) string {
+		var g catalog.Group
+		json.Unmarshal(call("POST", "/api/v1/groups", map[string]any{"name": name}, 201), &g)
+		return g.ID
+	}
+	g, empty := group("Cover"), group("Empty")
+	asset := func(ownerID, mime string, ageSeconds int) string {
+		t.Helper()
+		var id string
+		if err := db.QueryRow(ctx, `INSERT INTO catalog.assets(owner_id,filename,mime_type,status,created_at) VALUES($1,'preview',$2,'ready',now()-make_interval(secs => $3::double precision)) RETURNING id`, ownerID, mime, ageSeconds).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	save := func(id string, ids []string) {
+		call("PUT", "/api/v1/assets/"+id+"/groups", map[string]any{"group_ids": ids}, 200)
+	}
+	images := make([]string, 11)
+	for i := range images {
+		images[i] = asset(owner, "image/png", i)
+	}
+	video := asset(owner, "video/mp4", -1)
+	pdf := asset(owner, "application/pdf", -2)
+	deleted := asset(owner, "image/png", -3)
+	private := asset(other, "image/png", -4)
+	_ = private
+	for i := 0; i <= 8; i++ {
+		save(images[i], []string{g})
+	}
+	save(images[9], []string{"default"})
+	save(images[10], []string{g, "default"})
+	save(video, []string{g})
+	save(pdf, []string{g})
+	save(deleted, []string{g})
+	exec(`UPDATE catalog.assets SET deleted_at=now() WHERE id=$1`, deleted)
+
+	raw := call("GET", "/api/v1/groups?include=previews", nil, 200)
+	var body struct {
+		Groups []map[string]json.RawMessage
+	}
+	json.Unmarshal(raw, &body)
+	previews := map[string][]string{}
+	for _, item := range body.Groups {
+		var id string
+		json.Unmarshal(item["group_id"], &id)
+		if string(item["preview_asset_ids"]) == "null" {
+			t.Fatalf("group %s returned null preview_asset_ids", id)
+		}
+		var ids []string
+		json.Unmarshal(item["preview_asset_ids"], &ids)
+		previews[id] = ids
+	}
+	want := map[string][]string{
+		g:         images[:9],
+		"default": {images[9], images[10]},
+		"all":     images[:9],
+		empty:     {},
+	}
+	for id, expected := range want {
+		if !reflect.DeepEqual(previews[id], expected) {
+			t.Fatalf("group %s previews: got %v want %v", id, previews[id], expected)
+		}
+	}
+	if len(previews) != 4 {
+		t.Fatalf("unexpected groups: %v", previews)
+	}
+	// The common picker request stays free of preview queries and returns empty arrays.
+	raw = call("GET", "/api/v1/groups", nil, 200)
+	var plain struct {
+		Groups []catalog.Group `json:"groups"`
+	}
+	if err := json.Unmarshal(raw, &plain); err != nil || len(plain.Groups) != 4 {
+		t.Fatalf("plain group list: %s (%v)", raw, err)
+	}
+	for _, item := range plain.Groups {
+		if item.PreviewAssetIDs == nil || len(item.PreviewAssetIDs) != 0 {
+			t.Fatalf("plain group %s previews: %v", item.ID, item.PreviewAssetIDs)
+		}
+	}
+}
+
 func TestGroupsDatabase(t *testing.T) {
 	dsn := os.Getenv("OCMS_TEST_DATABASE_URL")
 	if dsn == "" {
