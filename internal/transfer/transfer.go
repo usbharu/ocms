@@ -243,6 +243,7 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.As
 		return
 	}
 	stream, err := cryptostore.Stream(dek, prefix, start)
+	clear(dek)
 	if err != nil {
 		platform.Error(w, 503, "CRYPTO_UNAVAILABLE")
 		return
@@ -363,6 +364,7 @@ func (s *Service) Rewrap(ctx context.Context) error {
 			return err
 		}
 		keyID, wrapped, nonce, err = s.Keys.Wrap(blob, dek)
+		clear(dek)
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE storage.blobs SET master_key_id=$2,encrypted_dek=$3,dek_wrap_nonce=$4 WHERE id=$1`, blob, keyID, wrapped, nonce)
 		}

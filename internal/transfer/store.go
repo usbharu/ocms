@@ -62,6 +62,7 @@ func (s *Service) store(ctx context.Context, body io.Reader, size int64, operati
 		return "", &storeFailure{503, "CRYPTO_UNAVAILABLE"}
 	}
 	stream, err := cryptostore.Stream(dek, prefix, 0)
+	clear(dek)
 	if err != nil {
 		return "", err
 	}

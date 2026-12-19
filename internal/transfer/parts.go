@@ -3,8 +3,6 @@ package transfer
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -163,13 +161,17 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 	dek := cryptostore.Random(32)
 	p.KeyID, p.Wrapped, p.WrapNonce, err = s.Keys.Wrap(p.Key, dek)
 	if err != nil {
+		clear(dek)
 		platform.Error(w, 503, "CRYPTO_UNAVAILABLE")
 		return
 	}
-	block, _ := aes.NewCipher(dek)
-	gcm, _ := cipher.NewGCM(block)
-	p.Nonce = cryptostore.Random(gcm.NonceSize())
-	encrypted := gcm.Seal(nil, p.Nonce, plain, []byte(fmt.Sprintf("%s:%d", u.ID, number)))
+	p.Nonce = cryptostore.Random(12)
+	encrypted, err := cryptostore.Seal(dek, p.Nonce, plain, []byte(fmt.Sprintf("%s:%d", u.ID, number)))
+	clear(dek)
+	if err != nil {
+		platform.Error(w, 503, "CRYPTO_UNAVAILABLE")
+		return
+	}
 	// Register before S3 I/O so collection can recover interrupted writes.
 	_, err = s.DB.Exec(r.Context(), `INSERT INTO storage.upload_parts(upload_id,part_number,object_key,size_bytes,sha256,master_key_id,encrypted_dek,dek_wrap_nonce,data_nonce) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, u.ID, number, p.Key, size, p.Hash, p.KeyID, p.Wrapped, p.WrapNonce, p.Nonce)
 	if err == nil {
@@ -232,19 +234,8 @@ func (r *partsReader) Read(dst []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		block, err := aes.NewCipher(dek)
-		if err != nil {
-			return 0, err
-		}
-		gcm, err := cipher.NewGCM(block)
-		if err != nil {
-			return 0, err
-		}
-		if len(p.Nonce) != gcm.NonceSize() {
-			return 0, errors.New("invalid part nonce")
-		}
-		// Bind ciphertext to both the session and part number.
-		plain, err := gcm.Open(nil, p.Nonce, encrypted, []byte(fmt.Sprintf("%s:%d", r.uploadID, p.Number)))
+		plain, err := cryptostore.Open(dek, p.Nonce, encrypted, []byte(fmt.Sprintf("%s:%d", r.uploadID, p.Number)))
+		clear(dek)
 		if err != nil {
 			return 0, err
 		}
@@ -318,6 +309,7 @@ func (s *Service) rewrapParts(ctx context.Context) error {
 			if err == nil {
 				p.KeyID, p.Wrapped, p.WrapNonce, err = s.Keys.Wrap(p.Key, dek)
 			}
+			clear(dek)
 			if err == nil {
 				_, err = tx.Exec(ctx, `UPDATE storage.upload_parts SET master_key_id=$2,encrypted_dek=$3,dek_wrap_nonce=$4 WHERE object_key=$1`, p.Key, p.KeyID, p.Wrapped, p.WrapNonce)
 			}
