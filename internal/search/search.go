@@ -156,6 +156,10 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 	if in.Mode != "keyword" {
 		var embedding contracts.Embedding
 		if err := platform.Call(r.Context(), "POST", s.Runtime+"/encode", "", map[string]any{"kind": "text", "text": in.Query, "query": true}, &embedding); err != nil {
+			if in.Mode == "hybrid" {
+				s.respond(w, r, in, candidates, direct)
+				return
+			}
 			platform.Error(w, 503, "EMBEDDING_UNAVAILABLE")
 			return
 		}
