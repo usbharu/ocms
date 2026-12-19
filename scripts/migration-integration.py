@@ -221,16 +221,20 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         stash017 = temp / '017-stash'
         stash018 = temp / '018-stash'
         stash019 = temp / '019-stash'
+        stash020 = temp / '020-stash'
         stash016.mkdir()
         stash017.mkdir()
         stash018.mkdir()
         stash019.mkdir()
+        stash020.mkdir()
         shutil.move(str(merge), stash016 / merge.name)
         shutil.move(str(normalize), stash017 / normalize.name)
         icons = migrations / '018_character_icons.up.sql'
         roles = migrations / '019_role_passwords.up.sql'
+        gc = migrations / '020_gc_and_purge.up.sql'
         shutil.move(str(icons), stash018 / icons.name)
         shutil.move(str(roles), stash019 / roles.name)
+        shutil.move(str(gc), stash020 / gc.name)
         run('up')
         p1, p2 = ('11111111-1111-4111-8111-111111111111',
                   '22222222-2222-4222-8222-222222222222')
@@ -341,6 +345,11 @@ INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_rev
         run('up')
         assert sql("SELECT count(DISTINCT rolpassword) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app')") == '4'
         check('019 separates role passwords and removes non-DML table privileges')
+
+        shutil.move(str(stash020 / gc.name), gc)
+        run('up')
+        assert sql("SELECT to_regclass('storage.blobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='storage' AND table_name='blobs' AND column_name='deleting_at')") == 't'
+        check('020 adds blob collection state and purge indexes')
 
         # Use the real Compose dependency graph on a separate empty database.
         # No port mappings or existing development containers are involved.

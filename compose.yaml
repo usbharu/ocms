@@ -83,6 +83,8 @@ services:
       <<: *common
       SERVICE: transfer
       MEDIA_URL: http://worker:8080
+      SEARCH_URL: http://search:8080
+      GC_GRACE_SECONDS: ${GC_GRACE_SECONDS:-86400}
       DATABASE_URL: postgres://transfer_app:${TRANSFER_DB_PASSWORD:?Run python3 scripts/dev-init.py}@postgres:5432/ocms?sslmode=disable
       CRYPTO_CONFIG: /run/secrets/crypto.yaml
       S3_ENDPOINT: s3:8333

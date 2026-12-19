@@ -107,6 +107,12 @@ func (s *Service) store(ctx context.Context, body io.Reader, size int64, operati
 	err = tx.QueryRow(ctx, `INSERT INTO storage.blobs(id,sha256,size_bytes,bucket,object_key,master_key_id,encrypted_dek,dek_wrap_nonce,ctr_nonce_prefix) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(sha256,size_bytes) DO NOTHING RETURNING id`, blob, hash.Sum(nil), size, s.Bucket, objectKey, keyID, wrapped, nonce, prefix).Scan(&winner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT id FROM storage.blobs WHERE sha256=$1 AND size_bytes=$2 AND status='ready'`, hash.Sum(nil), size).Scan(&winner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var status string
+			if statusErr := tx.QueryRow(ctx, `SELECT status FROM storage.blobs WHERE sha256=$1 AND size_bytes=$2`, hash.Sum(nil), size).Scan(&status); statusErr == nil && status == "deleting" {
+				return "", &storeFailure{503, "STORAGE_UNAVAILABLE"}
+			}
+		}
 	}
 	if err != nil {
 		return "", err

@@ -89,6 +89,8 @@ func run() error {
 				return s.Rewrap(ctx)
 			case "reconcile":
 				return s.Reconcile(ctx)
+			case "gc":
+				return s.GarbageCollect(ctx)
 			}
 		}
 		reconcileCtx, cancelReconcile := context.WithCancel(ctx)
@@ -97,6 +99,8 @@ func run() error {
 			defer close(reconcileDone)
 			timer := time.NewTicker(time.Minute)
 			defer timer.Stop()
+			gcTimer := time.NewTicker(10 * time.Minute)
+			defer gcTimer.Stop()
 			for {
 				select {
 				case <-reconcileCtx.Done():
@@ -104,6 +108,10 @@ func run() error {
 				case <-timer.C:
 					if e := s.Reconcile(reconcileCtx); e != nil {
 						slog.Warn("transfer.reconcile_retry")
+					}
+				case <-gcTimer.C:
+					if e := s.GarbageCollect(reconcileCtx); e != nil {
+						slog.Warn("transfer.gc_retry")
 					}
 				}
 			}

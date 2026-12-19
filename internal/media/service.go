@@ -41,6 +41,9 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("GET /internal/assets/{id}/renditions", s.renditionsForTransfer)
 	m.HandleFunc("POST /internal/blobs/{id}/character-icon", s.requestCharacterIcon)
 	m.HandleFunc("POST /api/v1/assets/{id}/renditions", s.enqueue)
+	m.HandleFunc("POST /internal/blobs/referenced", s.referencedBlobs)
+	m.HandleFunc("POST /internal/blobs/purge", s.purgeBlobs)
+	m.HandleFunc("POST /internal/maintenance", s.maintenance)
 	return platform.Internal(m)
 }
 func (s *Service) asset(r *http.Request) (catalog.Asset, error) {

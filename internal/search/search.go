@@ -38,6 +38,8 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("POST /internal/index", s.index)
 	m.HandleFunc("POST /internal/embeddings", s.embeddings)
 	m.HandleFunc("GET /internal/passages/{id}", s.passages)
+	m.HandleFunc("POST /internal/blobs/purge", s.purgeBlobs)
+	m.HandleFunc("POST /internal/maintenance", s.maintenance)
 	return platform.Internal(m)
 }
 

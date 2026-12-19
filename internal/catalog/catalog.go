@@ -76,6 +76,9 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("PATCH /api/v1/assets/{id}", s.patch)
 	m.HandleFunc("DELETE /api/v1/assets/{id}", s.remove)
 	m.HandleFunc("POST /internal/assets/{id}/grants", s.grant)
+	m.HandleFunc("POST /internal/blobs/referenced", s.referencedBlobs)
+	m.HandleFunc("POST /internal/blobs/purge", s.purgeBlobs)
+	m.HandleFunc("POST /internal/maintenance", s.maintenance)
 	return platform.Internal(m)
 }
 func user(r *http.Request) string { return r.Header.Get("X-Principal") }

@@ -26,12 +26,13 @@ import (
 )
 
 type Service struct {
-	DB              *pgxpool.Pool
-	S3              *minio.Client
-	Keys            *cryptostore.Keyring
-	Bucket, Catalog string
-	MaxSize         int64
-	locks           operationLocks
+	DB                     *pgxpool.Pool
+	S3                     *minio.Client
+	Keys                   *cryptostore.Keyring
+	Bucket                 string
+	Catalog, Media, Search string
+	MaxSize                int64
+	locks                  operationLocks
 }
 
 func New(ctx context.Context, db *pgxpool.Pool, max int64) (*Service, error) {
@@ -53,7 +54,7 @@ func New(ctx context.Context, db *pgxpool.Pool, max int64) (*Service, error) {
 			return nil, errors.New("cannot create S3 bucket")
 		}
 	}
-	return &Service{DB: db, S3: client, Keys: keys, Bucket: bucket, Catalog: os.Getenv("CATALOG_URL"), MaxSize: max}, nil
+	return &Service{DB: db, S3: client, Keys: keys, Bucket: bucket, Catalog: os.Getenv("CATALOG_URL"), Media: os.Getenv("MEDIA_URL"), Search: os.Getenv("SEARCH_URL"), MaxSize: max}, nil
 }
 func (s *Service) Handler() http.Handler {
 	m := http.NewServeMux()

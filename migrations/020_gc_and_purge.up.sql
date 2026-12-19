@@ -1,0 +1,11 @@
+BEGIN;
+ALTER TABLE storage.blobs ADD COLUMN deleting_at timestamptz;
+ALTER TABLE storage.blobs ADD COLUMN gc_checked_at timestamptz;
+CREATE INDEX blobs_gc_ready ON storage.blobs(gc_checked_at) WHERE status='ready';
+CREATE INDEX blobs_gc_deleting ON storage.blobs(deleting_at) WHERE status='deleting';
+CREATE INDEX assets_owner_deleted_created ON catalog.assets(owner_id,deleted_at,created_at DESC);
+CREATE INDEX grants_principal_asset ON catalog.grants(principal_id,asset_id);
+CREATE INDEX outbox_events_pending ON catalog.outbox_events(created_at) WHERE delivered_at IS NULL;
+CREATE INDEX upload_sessions_expiry ON catalog.upload_sessions(expires_at);
+CREATE INDEX renditions_output_blob ON media.renditions(output_blob_id);
+COMMIT;
