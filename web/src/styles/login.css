@@ -1,0 +1,39 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: feature cascade is reviewed as a whole. */
+/* Login ------------------------------------------------------------------ */
+.login {
+  max-width: 25rem;
+  margin: 9vh auto;
+  padding: var(--space-3xl) var(--space-xl);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper-2);
+}
+
+.login .login-mark {
+  width: var(--space-3xl);
+  height: var(--space-3xl);
+}
+
+.login .login-mark::before {
+  border-width: 2px;
+}
+
+.login .login-mark::after {
+  inset: 14px;
+}
+
+.login h1 {
+  margin: var(--space-md) 0 var(--space-lg);
+  font-size: var(--text-3xl);
+}
+
+.login .muted {
+  margin-bottom: var(--space-sm);
+}
+
+.login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-md);
+}
