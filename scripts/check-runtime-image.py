@@ -1,4 +1,5 @@
 """Check native ONNX inference and app imports without downloading model weights."""
+import asyncio
 import base64
 import importlib.metadata
 import sys
@@ -27,8 +28,8 @@ session = ort.InferenceSession(graph, providers=['CPUExecutionProvider'])
 assert session.run(None, {'x': np.asarray([1], dtype=np.float32)})[0].tolist() == [2.0]
 sys.path.insert(0, '/app')
 import server
-assert server.health()['status'] == 'ok'
-assert server.health()['inference_backend'] == 'onnxruntime'
+assert asyncio.run(server.health())['status'] == 'ok'
+assert asyncio.run(server.health())['inference_backend'] == 'onnxruntime'
 assert server.model is None and server.whisper is None
 print(f'Runtime {variant}: single ONNX engine, native operation and app import passed; no models downloaded')
 
