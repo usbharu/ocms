@@ -214,6 +214,7 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         check('first-migration rollback recovers with the upstream nil version (-1)')
 
         # Migrations after 015 are restored in order so each upgrade path is exercised.
+        reset()
         deferred = temp / 'deferred'
         deferred.mkdir()
         for migration in sorted(migrations.glob('*.up.sql')):
