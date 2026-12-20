@@ -73,6 +73,8 @@ func TestContentRatingsDatabase(t *testing.T) {
 	}
 	a, b := newAsset(owner), newAsset(other)
 	token := strings.Repeat("t", 32)
+	jobID := "00000000-0000-4000-8000-000000000011"
+	jobLease := "00000000-0000-4000-8000-000000000012"
 	t.Setenv("INTERNAL_TOKEN", token)
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Service-Token") != token {
@@ -89,6 +91,8 @@ func TestContentRatingsDatabase(t *testing.T) {
 		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
 		req.Header.Set("X-Service-Token", token)
 		req.Header.Set("X-Principal", principal)
+		req.Header.Set("X-Job-ID", jobID)
+		req.Header.Set("X-Job-Lease", jobLease)
 		w := httptest.NewRecorder()
 		service.ServeHTTP(w, req)
 		if w.Code != status {
