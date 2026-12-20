@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         # Password substitution remains correct even with a quote in the password.
         docker('run', '--rm', '--network', network, '--env-file', str(envfile),
                '-e', 'PGHOST=postgres', '-e', 'PGUSER=catalog_app', '-e', 'PGDATABASE=ocms',
-               '-e', 'PGPASSWORD=' + app_password, '--entrypoint', 'psql', args.postgres_image,
+               '-e', 'PGPASSWORD=' + role_passwords['CATALOG_DB_PASSWORD'], '--entrypoint', 'psql', args.postgres_image,
                '-XqAt', '-c', 'SELECT count(*) FROM catalog.assets')
         # Check with pg_authid too, without returning hashes or passwords.
         assert sql("SELECT count(*) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app') AND rolpassword IS NOT NULL") == '4'
