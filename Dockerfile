@@ -15,7 +15,7 @@ COPY internal/ internal/
 RUN CGO_ENABLED=0 go build -trimpath -o /ocms ./cmd/ocms
 
 FROM alpine:3.25 AS app-base
-RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates && adduser -D -u 10001 app
 COPY --from=go --chown=app:app /ocms /usr/local/bin/ocms
 COPY --from=web --chown=app:app /web/dist /app/web
 COPY --chown=app:app migrations/ /app/migrations/
