@@ -12,7 +12,7 @@ import (
 
 // Apply once, atomically, preserving concurrent edits and every Asset's own tags.
 // Reconciliation also covers uploads racing with the inference result transaction.
-const applyWD14Tags = `UPDATE catalog.assets a SET tags=a.tags || ARRAY(SELECT t FROM unnest(r.tags) WITH ORDINALITY AS proposed(t,n) WHERE NOT(t=ANY(a.tags)) GROUP BY t ORDER BY min(n) LIMIT greatest(0,512-cardinality(a.tags))),wd14_tagged=true,updated_at=now() FROM catalog.asset_originals o JOIN catalog.wd14_results r ON r.blob_id=o.blob_id WHERE a.id=o.asset_id AND o.blob_id=$1 AND NOT a.wd14_tagged AND a.deleted_at IS NULL`
+const applyWD14Tags = `UPDATE catalog.assets a SET tags=a.tags || ARRAY(SELECT t FROM unnest(r.tags) WITH ORDINALITY AS proposed(t,n) WHERE NOT(t=ANY(a.tags)) GROUP BY t ORDER BY min(n) LIMIT greatest(0,512-cardinality(a.tags))),tagged=true,updated_at=now() FROM catalog.asset_originals o JOIN catalog.tag_results r ON r.blob_id=o.blob_id WHERE a.id=o.asset_id AND o.blob_id=$1 AND NOT a.tagged AND a.deleted_at IS NULL`
 
 func (s *Service) blobTags(w http.ResponseWriter, r *http.Request) {
 	if !validID(r.PathValue("id")) {
@@ -44,7 +44,12 @@ func (s *Service) blobTags(w http.ResponseWriter, r *http.Request) {
 	if in.Tags == nil {
 		in.Tags = []string{}
 	}
-	err := platform.Call(r.Context(), "POST", os.Getenv("MEDIA_URL")+"/internal/jobs/"+r.Header.Get("X-Job-ID")+"/authorize", "", map[string]string{"blob_id": r.PathValue("id"), "lease_token": r.Header.Get("X-Job-Lease")}, nil)
+	jobID := r.Header.Get("X-Job-ID")
+	if !validID(jobID) {
+		platform.Error(w, 403, "JOB_FORBIDDEN")
+		return
+	}
+	err := platform.Call(r.Context(), "POST", platform.URLPath(os.Getenv("MEDIA_URL"), "internal", "jobs", jobID, "authorize"), "", map[string]string{"blob_id": r.PathValue("id"), "lease_token": r.Header.Get("X-Job-Lease")}, nil)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -60,18 +65,18 @@ func (s *Service) blobTags(w http.ResponseWriter, r *http.Request) {
 		platform.RespondError(w, err)
 		return
 	}
-	_, err = tx.Exec(r.Context(), `INSERT INTO catalog.wd14_results(blob_id,tags,model_id,model_revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.PathValue("id"), in.Tags, in.Model, in.Revision)
+	_, err = tx.Exec(r.Context(), `INSERT INTO catalog.tag_results(blob_id,tags,model_id,model_revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.PathValue("id"), in.Tags, in.Model, in.Revision)
 	if err == nil {
 		_, err = tx.Exec(r.Context(), applyWD14Tags, r.PathValue("id"))
 	}
 	if err == nil && in.Characters != nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.PathValue("id"), in.Characters, in.Model, in.Revision)
+		_, err = tx.Exec(r.Context(), `INSERT INTO catalog.character_results(blob_id,characters,model_id,model_revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.PathValue("id"), in.Characters, in.Model, in.Revision)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), applyWD14Characters, r.PathValue("id"), ids)
 	}
 	if err == nil && in.Rating != "" {
-		_, err = tx.Exec(r.Context(), `INSERT INTO catalog.wd14_rating_results(blob_id,rating,model_id,model_revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.PathValue("id"), in.Rating, in.Model, in.Revision)
+		_, err = tx.Exec(r.Context(), `INSERT INTO catalog.rating_results(blob_id,rating,model_id,model_revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.PathValue("id"), in.Rating, in.Model, in.Revision)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), applyWD14Rating, r.PathValue("id"), ids)
@@ -160,14 +165,14 @@ func (s *Service) listLabels(w http.ResponseWriter, r *http.Request, key, source
  ORDER BY v.name,` + characterIconOrder + `
 ), icons AS MATERIALIZED (
  SELECT v.name,v.id AS asset_id
- FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id::text=v.id
+ FROM visible v JOIN catalog.character_icons ci ON ci.name=v.name AND ci.asset_id=v.id
 )`
 		iconJoin = ` LEFT JOIN icons i USING(name) LEFT JOIN fallback f USING(name)`
 		iconField = `,'icon_asset_id',coalesce(i.asset_id,f.asset_id)`
 		iconAggOpen, iconAggClose = "json_strip_nulls(json_agg(", "))"
 	}
 	query := `WITH visible AS MATERIALIZED (
- SELECT DISTINCT a.id::text AS id,t.name,a.created_at` + visibleExtra + ` FROM catalog.display_assets a ` + source + `
+ SELECT DISTINCT a.id AS id,t.name,a.created_at` + visibleExtra + ` FROM catalog.display_assets a ` + source + `
  WHERE ` + displayed + ` AND ` + groupCondition(3) + ` AND btrim(t.name)<>''
  ), counts AS MATERIALIZED (
  SELECT name,count(*) AS asset_count,min(created_at) AS earliest_at,max(created_at) AS latest_at

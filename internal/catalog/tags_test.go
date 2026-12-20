@@ -12,10 +12,11 @@ import (
 
 func TestBlobTagsRequiresLiveLeaseBeforeWriting(t *testing.T) {
 	const blob = "00000000-0000-4000-8000-000000000001"
+	const job = "00000000-0000-4000-8000-000000000002"
 	called := false
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		if r.URL.Path != "/internal/jobs/test-job/authorize" {
+		if r.URL.Path != "/internal/jobs/"+job+"/authorize" {
 			t.Errorf("wrong job authorization path")
 		}
 		var input map[string]string
@@ -30,7 +31,7 @@ func TestBlobTagsRequiresLiveLeaseBeforeWriting(t *testing.T) {
 	body := `{"rating":"explicit","tags":["general"],"characters":["character"],"model_id":"` + contracts.TagModel + `","model_revision":"` + contracts.TagRevision + `"}`
 	req := httptest.NewRequest("POST", "/internal/blobs/"+blob+"/tags", strings.NewReader(body))
 	req.Header.Set("X-Service-Token", strings.Repeat("t", 32))
-	req.Header.Set("X-Job-ID", "test-job")
+	req.Header.Set("X-Job-ID", job)
 	req.Header.Set("X-Job-Lease", "test-lease")
 	recorder := httptest.NewRecorder()
 	// No DB is configured: denied requests must never reach storage.

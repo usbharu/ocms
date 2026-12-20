@@ -30,6 +30,7 @@ def application(service='embedding-runtime'):
     @app.post('/encode')
     @app.post('/transcribe')
     @app.post('/tag')
+    @app.post('/faces')
     @app.post('/recommend')
     def infer():
         return {'text': CANARY}
@@ -101,33 +102,34 @@ class TelemetryTests(unittest.TestCase):
 
     def test_all_operations_export_correlated_traces_metrics_and_logs_on_shutdown(self):
         with TestClient(application()) as client:
-            for path in ('encode', 'transcribe', 'tag', 'recommend'):
+            for path in ('encode', 'transcribe', 'tag', 'faces', 'recommend'):
                 self.assertEqual(client.post('/' + path + '?query=' + CANARY,
                     headers={'traceparent': f'00-{TRACE_ID}-{PARENT_ID}-01',
                              'authorization': CANARY, 'cookie': CANARY},
                     content=CANARY).status_code, 200)
             client.get('/healthz')
         spans, metrics, logs = self.signals()
-        operations = {'embedding.encode', 'media.transcribe', 'media.tag', 'recommendation.rank'}
+        operations = {'embedding.encode', 'media.transcribe', 'media.tag', 'media.faces', 'recommendation.rank'}
         self.assertEqual({s.name for _, s in spans}, operations)
-        self.assertEqual(len(spans), 4)
+        self.assertEqual(len(spans), 5)
         for resource, span in spans:
             self.assertEqual(span.trace_id.hex(), TRACE_ID)
             self.assertEqual(span.parent_span_id.hex(), PARENT_ID)
             attrs = {a.key: a.value for a in resource.attributes}
             self.assertEqual(attrs['service.name'].string_value, 'embedding-runtime')
             self.assertEqual(attrs['deployment.environment.name'].string_value, 'test')
+            self.assertTrue(attrs['service.instance.id'].string_value)
             self.assertEqual({a.key for a in span.attributes}, {'http.response.status_code'})
             self.assertEqual(list(span.events), [])
         self.assertEqual({m.name for m in metrics}, {
             'service.uptime', 'runtime.requests', 'http.server.request.duration',
             'media.embedding.duration'})
         duration = next(m for m in metrics if m.name == 'http.server.request.duration')
-        self.assertEqual(sum(p.count for p in duration.histogram.data_points), 4)
-        self.assertEqual(len(logs), 4)
+        self.assertEqual(sum(p.count for p in duration.histogram.data_points), 5)
+        self.assertEqual(len(logs), 5)
         self.assertEqual({l.span_id for l in logs}, {s.span_id for _, s in spans})
         self.assertTrue(all(l.trace_id.hex() == TRACE_ID for l in logs))
-        self.assertEqual(len(self.output.getvalue().splitlines()), 4)
+        self.assertEqual(len(self.output.getvalue().splitlines()), 5)
         self.assertEqual(logging.getLogger('ocms.embedding-runtime').handlers, [])
 
     def test_http_and_unhandled_errors_are_counted_without_exception_details(self):

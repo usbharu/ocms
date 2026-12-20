@@ -1,0 +1,236 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: feature cascade is reviewed as a whole. */
+/* Responsive ------------------------------------------------------------- */
+@media (max-width: 68.75rem) {
+  :root {
+    --header-height: 64px;
+  }
+
+  .app-header {
+    min-height: var(--header-height);
+    padding-inline: var(--gutter);
+    gap: var(--space-sm);
+  }
+
+  .workspace-nav {
+    order: 3;
+    width: 100%;
+    padding-right: var(--space-xl);
+    padding-bottom: var(--space-2xs);
+    mask-image: linear-gradient(
+      to right,
+      var(--color-ink) 0,
+      var(--color-ink) calc(100% - 1.5rem),
+      transparent 100%
+    );
+  }
+
+  .app-header:has(.workspace-nav) {
+    flex-wrap: wrap;
+    padding-block: var(--space-xs);
+  }
+
+  :root {
+    --header-height: 7rem;
+  }
+
+  main {
+    padding-top: var(--space-xl);
+  }
+}
+
+@media (max-width: 56.25rem) {
+  .library.has-selection {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .details {
+    position: static;
+    grid-row: 1;
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .series-editor {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 40rem) {
+  .brand-name {
+    display: none;
+  }
+
+  .header-actions .upload-label {
+    display: none;
+  }
+
+  main {
+    padding-top: var(--space-lg);
+  }
+
+  .search {
+    flex-wrap: wrap;
+  }
+
+  .search-field {
+    flex-basis: 100%;
+  }
+
+  .search-options {
+    max-width: 100%;
+    flex: 1;
+  }
+
+  .search > .group-scope {
+    flex: 1 1 5rem;
+    min-width: 0;
+  }
+
+  .search .group-scope-trigger {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .search .group-scope-caption {
+    display: none;
+  }
+
+  .group-scope-menu {
+    right: auto;
+    left: 0;
+    min-width: min(14rem, calc(100vw - 2rem));
+  }
+
+  .search > .ui-button {
+    min-width: 4.5rem;
+  }
+
+  .library-toolbar {
+    gap: var(--space-xs);
+  }
+
+  .view-controls {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .view-controls .ui-native-select {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .result-heading h2 {
+    font-size: var(--text-md);
+  }
+
+  .view-list .file > .rating-badge {
+    left: calc(var(--space-sm) + var(--space-2xl) + var(--space-xs));
+  }
+
+  .file {
+    grid-template-columns: var(--space-2xl) var(--space-4xl) minmax(0, 1fr);
+    gap: var(--space-xs);
+    padding: var(--space-sm) var(--space-sm);
+    padding-right: calc(var(--space-3xl) + var(--space-xs));
+  }
+
+  .file > .status {
+    grid-column: 3;
+    grid-row: 2;
+    max-width: 9rem;
+    white-space: normal;
+  }
+
+  .list-header {
+    display: none;
+  }
+
+  .view-grid,
+  .view-detailed-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-xs);
+    padding: var(--space-sm);
+  }
+
+  .view-grid .file-entry > .favorite-button,
+  .view-detailed-grid .file-entry > .favorite-button {
+    width: var(--space-2xl);
+    height: var(--space-2xl);
+    font-size: var(--text-md);
+  }
+
+  .tags-toolbar {
+    gap: var(--space-xs);
+  }
+
+  .tag-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .tag-list {
+    grid-template-columns: 1fr;
+  }
+
+  .tag-graph {
+    height: 55vh;
+    min-height: 20rem;
+  }
+
+  .tag-selection select {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+
+  .group-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-sm);
+  }
+
+  .series-list li {
+    grid-template-columns: var(--space-4xl) minmax(0, 1fr);
+  }
+
+  .series-list li > button {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .viewer-footer {
+    justify-content: center;
+    gap: var(--space-2xs);
+    padding-inline: var(--space-2xs);
+  }
+
+  .viewer-footer .ui-button {
+    padding: var(--space-3xs) var(--space-xs);
+  }
+
+  .viewer-hint {
+    font-size: var(--text-xs);
+  }
+
+  .viewer-header {
+    padding-inline: var(--space-xs);
+  }
+}
+
+@media (max-width: 25rem) {
+  .workspace-nav .ui-button {
+    padding-inline: var(--space-2xs);
+    font-size: var(--text-xs);
+  }
+
+  .header-actions .ui-button {
+    padding-inline: var(--space-2xs);
+    font-size: var(--text-xs);
+  }
+
+  .filters .ui-button {
+    padding-inline: var(--space-xs);
+    font-size: var(--text-xs);
+  }
+}

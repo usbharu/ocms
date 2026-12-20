@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { Asset } from '../../lib/assets';
 import { GroupScopeSelect } from '../groups/GroupScopeSelect';
-import { AssetViewer } from '../library/AssetViewer';
-import { FavoriteButton } from '../library/FavoriteButton';
 import { Thumbnail } from '../library/Thumbnail';
 import { Button } from '../ui/button';
 import { NativeSelect } from '../ui/native-select';
@@ -18,7 +16,6 @@ export function SeriesPage({ request }: { request: Request }) {
   const parts = location.pathname.split('/');
   const creating = parts[2] === 'new';
   const editing = creating || parts[3] === 'edit';
-  const viewing = parts[3] === 'view';
   const id = creating ? '' : parts[2];
   const params = new URLSearchParams(location.search);
   const source = params.get('source') || '';
@@ -27,24 +24,9 @@ export function SeriesPage({ request }: { request: Request }) {
   )
     ? params.get('series_kind') || ''
     : '';
-  const initialMember = params.get('member') || '';
-  const initialLocation: Pick<Asset, 'page_number' | 'start_ms' | 'end_ms'> =
-    {};
-  for (const key of ['page_number', 'start_ms', 'end_ms'] as const) {
-    const raw = params.get(key);
-    const value = Number(raw);
-    if (
-      raw !== null &&
-      /^\d+$/.test(raw) &&
-      Number.isSafeInteger(value) &&
-      (key !== 'page_number' || value > 0)
-    )
-      initialLocation[key] = value;
-  }
   const [series, setSeries] = useState<Series | null>(null);
   const [items, setItems] = useState<Asset[]>([]);
   const [members, setMembers] = useState<Asset[]>([]);
-  const [leaves, setLeaves] = useState<Asset[]>([]);
   const [kind, setKind] = useState<'collection' | 'composite'>('collection');
   const [name, setName] = useState('');
   const [query, setQuery] = useState('');
@@ -63,7 +45,6 @@ export function SeriesPage({ request }: { request: Request }) {
   const [candidateError, setCandidateError] = useState('');
   const [retry, setRetry] = useState(0);
   const [candidateSearch, setCandidateSearch] = useState(0);
-  const [index, setIndex] = useState(0);
   const [total, setTotal] = useState(0);
   const page = Math.max(1, Number(params.get('page')) || 1);
 
@@ -78,6 +59,12 @@ export function SeriesPage({ request }: { request: Request }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: request uses the current authenticated session.
   useEffect(() => {
     let active = true;
+    if (id && !editing) {
+      // Legacy /series/{id} links are redirected to the Asset route by App.
+      setLoading(false);
+      setLoaded(true);
+      return;
+    }
     setLoading(true);
     setError('');
     const load = async () => {
@@ -85,27 +72,11 @@ export function SeriesPage({ request }: { request: Request }) {
         const value = (await request(
           `/api/v1/series/${encodeURIComponent(id)}`,
         )) as Series;
-        const flattened: Asset[] = [];
-        for (const member of value.members) {
-          if (member.series_kind) {
-            const nested = (await request(
-              `/api/v1/series/${member.asset_id}`,
-            )) as Series;
-            flattened.push(...nested.members);
-          } else flattened.push(member);
-        }
         if (!active) return;
         setSeries(value);
         setName(value.filename);
         setKind(value.series_kind || 'collection');
         setMembers(value.members);
-        setLeaves(flattened);
-        setIndex(
-          Math.max(
-            0,
-            flattened.findIndex((a) => a.asset_id === initialMember),
-          ),
-        );
       } else if (creating) {
         if (source) {
           const value = (await request(
@@ -137,7 +108,7 @@ export function SeriesPage({ request }: { request: Request }) {
     return () => {
       active = false;
     };
-  }, [id, creating, source, initialMember, page, listKind, retry]);
+  }, [id, editing, creating, source, page, listKind, retry]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Read the current draft only on initial load or an explicit search, never on draft changes.
   useEffect(() => {
@@ -216,22 +187,6 @@ export function SeriesPage({ request }: { request: Request }) {
           ? '構成または権限が変更されました。再読み込みして確認してください。'
           : '保存できません。作品の所有者・公開範囲・所属を確認してください。',
       );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleFavorite() {
-    if (!series || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      await request(`/api/v1/assets/${series.asset_id}/favorite`, {
-        method: series.is_favorite ? 'DELETE' : 'PUT',
-      });
-      setSeries({ ...series, is_favorite: !series.is_favorite });
-    } catch {
-      setError('お気に入りを保存できません。再試行してください。');
     } finally {
       setBusy(false);
     }
@@ -512,83 +467,7 @@ export function SeriesPage({ request }: { request: Request }) {
         </form>
       </section>
     );
-  if (series)
-    return (
-      <section className="series-page">
-        <div className="series-actions">
-          <h1>{series.filename}</h1>
-          <FavoriteButton
-            asset={series}
-            busy={busy}
-            onToggle={() => {
-              void toggleFavorite();
-            }}
-          />
-          <Link to="/series">シリーズ一覧</Link>
-          {leaves.length > 0 && (
-            <Button asChild>
-              <Link
-                to={`/assets/${series.asset_id}/view${initialMember ? location.search : ''}`}
-              >
-                順番に見る
-              </Link>
-            </Button>
-          )}
-          {series.editable && (
-            <>
-              <Link to={`/series/${series.asset_id}/edit`}>編集</Link>
-              <Button
-                disabled={deletingIds.has(series.asset_id)}
-                onClick={() => void dissolve(series)}
-              >
-                シリーズを解除
-              </Button>
-            </>
-          )}
-        </div>
-        {deleteError && <p role="alert">{deleteError}</p>}
-        <p>
-          {series.tags.join('、')} {series.characters?.join('、')}{' '}
-          {series.rating}
-        </p>
-        <ol className="series-members">
-          {series.members.map((asset) => (
-            <li key={asset.asset_id}>
-              <Thumbnail asset={asset} />
-              <Link to={`/assets/${asset.asset_id}`}>{asset.filename}</Link>
-            </li>
-          ))}
-        </ol>
-        {viewing && leaves[index] && (
-          <AssetViewer
-            asset={{
-              ...leaves[index],
-              ...(leaves[index].asset_id === initialMember
-                ? initialLocation
-                : {}),
-              is_favorite: series.is_favorite,
-            }}
-            continuous
-            onFavorite={() => {
-              void toggleFavorite();
-            }}
-            favoriteBusy={busy}
-            hasPrevious={index > 0}
-            hasNext={index < leaves.length - 1}
-            onNavigate={(direction) => {
-              const next = index + direction;
-              setIndex(next);
-              navigate(
-                `/series/${series.asset_id}/view?member=${leaves[next].asset_id}`,
-                { replace: true },
-              );
-            }}
-            onClose={() => navigate(`/series/${series.asset_id}`)}
-            navigationError=""
-          />
-        )}
-      </section>
-    );
+  if (id && !editing) return null;
   return (
     <section className="series-page">
       <div className="series-actions">

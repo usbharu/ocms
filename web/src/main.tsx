@@ -1,6 +1,8 @@
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { initTheme } from './lib/theme';
 import './style.css';
 
@@ -9,9 +11,13 @@ initTheme();
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element is missing');
 createRoot(root).render(
-  <BrowserRouter useTransitions={false}>
-    <App />
-  </BrowserRouter>,
+  <StrictMode>
+    <ErrorBoundary>
+      <BrowserRouter useTransitions={false}>
+        <App />
+      </BrowserRouter>
+    </ErrorBoundary>
+  </StrictMode>,
 );
 
 // Development and Storybook must not install a worker on their origins.

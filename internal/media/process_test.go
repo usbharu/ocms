@@ -67,11 +67,11 @@ func TestFFmpegSeekBeforeInput(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "args")
 	tool := filepath.Join(dir, "ffmpeg")
-	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FFMPEG_TEST_ARGS\"\n"), 0700); err != nil {
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + logPath + "'\n"
+	if err := os.WriteFile(tool, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	t.Setenv("FFMPEG_TEST_ARGS", logPath)
 	if err := ffmpegAt(context.Background(), "source", "frame.png", "7.500", "-frames:v", "1"); err != nil {
 		t.Fatal(err)
 	}
@@ -213,5 +213,22 @@ func TestImageOCROptIn(t *testing.T) {
 	s.ImageOCREnabled = true
 	if _, err := s.imageOCR(context.Background(), "generated-image.png"); err == nil {
 		t.Fatal("enabled image OCR hid a tool failure")
+	}
+}
+
+func TestToolEnvironmentOmitsServiceCredentials(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin")
+	t.Setenv("DATABASE_URL", "postgres://secret")
+	t.Setenv("INTERNAL_TOKEN", "token-secret")
+	t.Setenv("S3_SECRET_KEY", "s3-secret")
+	env := toolEnvironment()
+	values := strings.Join(env, "\n")
+	for _, forbidden := range []string{"DATABASE_URL", "INTERNAL_TOKEN", "S3_SECRET_KEY", "secret"} {
+		if strings.Contains(values, forbidden) {
+			t.Fatalf("tool environment contains %q: %v", forbidden, env)
+		}
+	}
+	if !strings.Contains(values, "OMP_NUM_THREADS=1") || !strings.Contains(values, "PATH=/usr/bin") {
+		t.Fatalf("tool environment missing required entries: %v", env)
 	}
 }

@@ -25,7 +25,7 @@ mkdir -p .cache/buildx
 BUILDX_CONFIG="$PWD/.cache/buildx" docker compose build
 ```
 
-S3互換ストレージにはSeaweedFS 4.51の `mini` を使います（[公式の起動手順](https://github.com/seaweedfs/seaweedfs/wiki/Quick-Start-with-weed-mini)）。アプリケーション側はMinIO Go SDKでS3 APIを利用し、特定ストレージ製品への依存はTransfer内に限定します。
+S3互換ストレージにはSeaweedFS 4.58の `mini` を使います（[公式の起動手順](https://github.com/seaweedfs/seaweedfs/wiki/Quick-Start-with-weed-mini)）。アプリケーション側はMinIO Go SDKでS3 APIを利用し、特定ストレージ製品への依存はTransfer内に限定します。
 
 ヘッダー内の「ライブラリ」「タグ」で画面を切り替えます。「タグ」ではタグ名の検索と一覧・ワードクラウド・グラフの切り替えを利用できます。被リンク数は閲覧できるファイルのうち、そのタグが付いた件数です。多いほどクラウドの文字とグラフの円が大きくなり、線は同じファイルに付いたタグ同士を結びます。タグを選ぶと対応するファイル一覧へ移動します（グラフでは選択後に「ファイルを表示」）。キーボードでは「タグを選択」と「ファイルを表示」も利用できます。一覧・クラウドは上位200タグ、グラフは上位60タグを表示し、検索で絞り込めます。
 
@@ -37,19 +37,21 @@ S3互換ストレージにはSeaweedFS 4.51の `mini` を使います（[公式�
 
 GitHub Actionsの `CI` は、ブランチへのpushとPull Requestで次を実行します。
 
-- Go：`go test -race ./...`、`go vet ./...`（Goのバージョンは `go.mod` に従う）。
+- Go：`go test -race ./...`、`go vet ./...`、`govulncheck`（Goのバージョンは `go.mod` に従う）。
 - DB移行：実PostgreSQLの使い捨てコンテナで `scripts/migration-integration.py` を実行し、適用・排他・復旧・Composeの起動抑止を確認します。
-- SPA：Node.js 24で `npm ci`、`npm run check`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
-- Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`。モデルのダウンロードは不要です。
-- Docker：アプリ・CPU版Runtime・CUDA版Runtime・PostgreSQLの4イメージを `linux/amd64` 向けにビルドします。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
+- SPA：Node.js 26で `npm ci`、`npm audit --audit-level=high`、`npm run check`、`npm run test:unit`、`npm run build`、`npm run build-storybook`、Chromiumで `npm run test:ui` と `npm run test:storybook`。レイアウトの座標検査はLinux用の基準値で実行します。任意のスクリーンショット出力（`UI_SCREENSHOTS`）は有効にしません。
+- Runtime：Python 3.12（Ubuntu 24.04標準）、NumPyとPillowで `python -m unittest discover -s runtime -p 'test_*.py'`、`pip-audit`。モデルのダウンロードは不要です。
+- Docker：アプリ・Worker・Recommender・CPU版Runtime・CUDA版Runtime・PostgreSQLの6イメージを `linux/amd64` 向けにビルドし、Trivyで脆弱性を検査します。Runtimeは依存整合性・CPU/CUDAの取り違え・アプリの読み込みも検査します。通常のCIではpushしません。
 
-GitHub Releaseを公開すると（`release: published`）、`Release images` がReleaseのタグのコードでGo・SPA・Runtimeの検証を再実行し、すべて成功した後に4イメージをビルドしてGHCRへpushします。Runtimeは公開前にもイメージ内で検査し、失敗した版はpushしません。ドラフト保存やGitタグのpushだけでは公開しません。プレリリースも対象です。[GitHub公式の公開手順](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)に沿って、認証には自動発行される `GITHUB_TOKEN` を使い、公開ジョブだけに `packages: write` を付与しています。追加のPATやSecret登録は不要です。
+GitHub Releaseを公開すると（`release: published`）、`Release images` がReleaseのタグのコードでGo・SPA・Runtimeの検証を再実行し、すべて成功した後に6イメージをSBOM・provenance付きでビルドしてGHCRへpushし、cosignでdigestへ署名します。Runtimeは公開前にもイメージ内で検査し、失敗した版はpushしません。ドラフト保存やGitタグのpushだけでは公開しません。プレリリースも対象です。[GitHub公式の公開手順](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)に沿って、認証には自動発行される `GITHUB_TOKEN` を使い、公開ジョブだけに `packages: write` を付与しています。追加のPATやSecret登録は不要です。
 
 | Dockerfile | 公開先（このリポジトリの場合） | 内容 |
 |---|---|---|
-| `Dockerfile` | `ghcr.io/usbharu/ocms` | SPAとGoの5サービス共通イメージ。`SERVICE` で役割を選択 |
+| `Dockerfile`（app） | `ghcr.io/usbharu/ocms` | SPAとGoの5サービス共通の軽量イメージ。`SERVICE` で役割を選択 |
+| `Dockerfile`（worker） | `ghcr.io/usbharu/ocms-worker` | メディア処理用ツールを同梱したWorkerイメージ |
 | `runtime/Dockerfile`（CPU） | `ghcr.io/usbharu/ocms-runtime:v1.2.3-cpu` | CUDA依存を除いたRuntime。CPUサーバー向け |
 | `runtime/Dockerfile`（CUDA） | `ghcr.io/usbharu/ocms-runtime:v1.2.3-cuda` | CUDA 12・cuDNN 9版ONNX Runtimeを含む互換イメージ |
+| `runtime/Dockerfile.recommender` | `ghcr.io/usbharu/ocms-recommender` | 推論Runtimeを含まない軽量な推薦サービス |
 | `infra/postgres/Dockerfile` | `ghcr.io/usbharu/ocms-postgres` | PGroonga・pgvector入りPostgreSQL |
 
 アプリとPostgreSQLはReleaseタグ（例：`v1.2.3`）をそのまま使います。Runtimeは同じリポジトリに`v1.2.3-cpu`・`v1.2.3-cuda`を公開します。通常Releaseには`latest-cpu`・`latest-cuda`も付けます。既存利用者向けの`v1.2.3`・`latest`は従来どおりCUDA版の別名にします。Dockerのタグとして有効な名前（英数字・`_` で始まり、英数字・`_`・`.`・`-` の128文字以内。Runtimeは`-cuda`を含む）を使ってください。通常のReleaseには `latest` も付け、プレリリースでは更新しません。`latest` は最後に公開処理が成功した通常Releaseを指し、過去バージョンの再実行でも更新されます。バージョンを固定する場合はReleaseタグまたはdigestを指定してください。
@@ -66,6 +68,8 @@ GitHubリポジトリのActionsを有効にし、組織のポリシーでもPack
 
 ```sh
 docker pull ghcr.io/usbharu/ocms:v1.2.3
+docker pull ghcr.io/usbharu/ocms-worker:v1.2.3
+docker pull ghcr.io/usbharu/ocms-recommender:v1.2.3
 docker pull ghcr.io/usbharu/ocms-runtime:v1.2.3-cpu
 # CUDAライブラリ同梱版を選ぶ場合
 docker pull ghcr.io/usbharu/ocms-runtime:v1.2.3-cuda
@@ -96,7 +100,7 @@ docker run --rm --entrypoint python ocms-runtime:cpu /app/check-runtime-image.py
 
 ```sh
 python3 -m venv .cache/venv-runtime
-.cache/venv-runtime/bin/pip install -r runtime/requirements.txt onnxruntime==1.23.2
+.cache/venv-runtime/bin/pip install -r runtime/requirements.txt -r runtime/requirements-ort-cpu.txt
 .cache/venv-runtime/bin/python -m unittest discover -s runtime -p 'test_*.py'
 ```
 
@@ -151,7 +155,7 @@ GOPATH="$PWD/.cache/go" GOMODCACHE="$PWD/.cache/go-mod" GOCACHE="$PWD/.cache/go-
 GOPATH="$PWD/.cache/go" GOMODCACHE="$PWD/.cache/go-mod" GOCACHE="$PWD/.cache/go-build" go vet ./...
 ```
 
-フロントエンドだけをビルドする場合はNode.js 24以降を使います。
+フロントエンドだけをビルドする場合はNode.js 26以降を使います。
 
 ```sh
 cd web
@@ -179,7 +183,7 @@ UI部品は [shadcn/ui](https://ui.shadcn.com/) を使い、ソースを `web/sr
 
 ### Storybookでコンポーネントを確認する
 
-Node.js 24以降を使い、`web/` で実行します。開発スタックやログインは不要です。
+Node.js 26以降を使い、`web/` で実行します。開発スタックやログインは不要です。
 
 ```sh
 npm ci
@@ -304,7 +308,7 @@ RuntimeはW3C `traceparent` を引き継ぎ、`runtime.requests` と `http.serve
 
 ## DBマイグレーションと更新
 
-[golang-migrate](https://github.com/golang-migrate/migrate/tree/v4.19.1) v4.19.1をGoライブラリとして利用します。`migrate` サービスが `ocms migrate up` を実行し、`public.schema_migrations` にバージョンとdirty状態を管理します。番号順の実行、DBロック、適用済みの判定、dirty状態はgolang-migrateが担当します。アプリ側のコードは環境変数・既存DBの初回登録・ログの秘匿処理を接続します。管理接続にはロール・拡張の作成と、接続単位のログ設定を変更できる権限が必要です。
+[golang-migrate](https://github.com/golang-migrate/migrate/tree/v4.20.1) v4.20.1をGoライブラリとして利用します。`migrate` サービスが `ocms migrate up` を実行し、`public.schema_migrations` にバージョンとdirty状態を管理します。番号順の実行、DBロック、適用済みの判定、dirty状態はgolang-migrateが担当します。アプリ側のコードは環境変数・既存DBの初回登録・ログの秘匿処理を接続します。管理接続にはロール・拡張の作成と、接続単位のログ設定を変更できる権限が必要です。
 
 空のDBでは `docker compose up -d --wait` が全SQLを適用してからCatalogを起動します。Transfer・Search・Worker・BFFはCatalogを経由して待ち、検証用OIDC BFFも `migrate` の正常終了を待ちます。移行に失敗すると新しいアプリは起動しません。DBの管理資格情報は `migrate` とPostgreSQLだけに渡し、通常サービスのDBロール分離は維持します。
 
@@ -351,7 +355,7 @@ docker compose up -d --wait
 
 `force` はSQLを実行せず履歴を書き換える復旧操作です。自動実行しません。適用済みのSQLは変更せず、変更は新しい番号のSQLで追加します。golang-migrateはチェックサム履歴を持たないため、適用済みSQLの改変を自動検出しません。DBのバージョンが同梱SQLより新しいイメージでの `up` は拒否します。自動ダウングレード・`down`・`drop` は提供しません。
 
-SQLは `migrations/NNN_name.up.sql` に追加し、ファイル全体を `BEGIN;` / `COMMIT;` で囲みます。psql専用の変数展開・メタコマンドは使いません。初期ロールのパスワードは管理接続のセッション設定を使い、SQLやプロセス引数へ資格情報を埋め込みません。PostgreSQLはPGroonga・pgvectorを組み込んだ同梱イメージを使います。
+SQLは `migrations/NNN_name.up.sql` に追加し、ファイル全体を `BEGIN;` / `COMMIT;` で囲みます。psql専用の変数展開・メタコマンドは使いません。初期ロールとサービス別ロールのパスワードは管理接続のセッション設定を使い、SQLやプロセス引数へ資格情報を埋め込みません。`migrate` には `APP_DB_PASSWORD` に加えて `CATALOG_DB_PASSWORD`・`TRANSFER_DB_PASSWORD`・`MEDIA_DB_PASSWORD`・`SEARCH_DB_PASSWORD` を渡し、各アプリサービスは対応するパスワードで接続します。PostgreSQLはPGroonga・pgvectorを組み込んだ同梱イメージを使います。
 
 検証は既存の開発DBを使わず、一時ネットワーク・ボリュームだけを作成し、終了時に削除します。必要環境はDockerとPython 3.9以降です。
 
@@ -389,7 +393,7 @@ ONNXモデルは次の取得元とコミットへ固定しています。モデ�
 
 精度はfloat32固定です。`INFERENCE_DTYPE=bfloat16`を設定済みの場合は`float32`へ変更してください。スレッド数は`INFERENCE_THREADS`（1〜32、既定4）で指定します。ONNXのCPU arenaとメモリパターン最適化を無効にし、glibcのarena数も制限します。推論後に不要なCPUメモリを返却して、入力サイズの違いによるメモリの蓄積を抑えます。
 
-画像・動画・PDFにはCL Tagger v2（`cella110n/cl_tagger_v2`、`v2_00`、リビジョン `b57909b8e9c63f71e208a26473e7aabdf45ed6b6`）による一般タグを自動追加します。キャラクターは一般タグとは独立したメタデータとして保存し、一般タグ・キャラクターとも閾値0.55で最大256件を採用します。CL Tagger v2が空白を含む名前を返すため、前後の空白を除いて内部の空白を`_`へ置換し、正規化後に同名となる候補は最大スコアの1件に統合します。WorkerとCatalogも同じ正規化を行うため、推論結果と手動入力の表記をそろえます。レーティングは4段階のうち最大スコアの段階を採用し、同点の場合は制限の強い段階を選びます。画像は1枚、動画は全体を等分した最大12フレーム、PDFは全ページを判定し、各タグの最大スコアで集約します。動画の短時間だけ現れる内容をすべて拾う保証はありません。[モデル仕様](https://huggingface.co/cella110n/cl_tagger_v2)に合わせ、透過部分を白背景へ合成したRGBを直接384×384へ双三次縮小し、mean=std=0.5で正規化します。推論はRuntime内のONNX Runtimeで実行し、モデルは既存の`models`ボリュームにキャッシュします。モデルはGatedでCL Tagger v2 Model License v1.0の対象です。モデルページでライセンスに同意したアカウントの`HF_TOKEN`をRuntimeへ渡し、公式リポジトリから取得してください。モデルをイメージへ同梱・再配布しません。内部のテーブル・列名は移行前との互換性のため`wd14_*`のままです。
+画像・動画・PDFにはCL Tagger v2（`cella110n/cl_tagger_v2`、`v2_00`、リビジョン `b57909b8e9c63f71e208a26473e7aabdf45ed6b6`）による一般タグを自動追加します。キャラクターは一般タグとは独立したメタデータとして保存し、一般タグ・キャラクターとも閾値0.55で最大256件を採用します。CL Tagger v2が空白を含む名前を返すため、前後の空白を除いて内部の空白を`_`へ置換し、正規化後に同名となる候補は最大スコアの1件に統合します。WorkerとCatalogも同じ正規化を行うため、推論結果と手動入力の表記をそろえます。レーティングは4段階のうち最大スコアの段階を採用し、同点の場合は制限の強い段階を選びます。画像は1枚、動画は全体を等分した最大12フレーム、PDFは全ページを判定し、各タグの最大スコアで集約します。動画の短時間だけ現れる内容をすべて拾う保証はありません。[モデル仕様](https://huggingface.co/cella110n/cl_tagger_v2)に合わせ、透過部分を白背景へ合成したRGBを直接384×384へ双三次縮小し、mean=std=0.5で正規化します。推論はRuntime内のONNX Runtimeで実行し、モデルは既存の`models`ボリュームにキャッシュします。モデルはGatedでCL Tagger v2 Model License v1.0の対象です。モデルページでライセンスに同意したアカウントの`HF_TOKEN`をRuntimeへ渡し、公式リポジトリから取得してください。モデルをイメージへ同梱・再配布しません。内部テーブルは `catalog.tag_results`・`catalog.character_results`・`catalog.rating_results`、Asset列は `tagged`・`characters_tagged`・`rated` です（マイグレーション022で旧 `wd14_*` 名を改名）。
 
 `tags.generate` Jobはメディア解析後に作成し、失敗時は通常のJobと同じ再試行・リース管理を使います。推論結果はBlob単位で再利用し、各Assetのタグ欄へ一度だけ追加します。手動タグは保持し、追加後は自動タグも編集・削除できます。手動タグを含む合計は512件までとし、自動追加時に上限を超える場合は既存タグを優先します。削除したタグはJob再試行や状態同期で復活しません。同一内容の再アップロードは既存Assetへ統合され、推論結果はそのAssetへ一度だけ反映します。別Assetの手動タグはコピーしません。タグは既存の一覧・全文検索で検索できます。音声はタグ付け対象外です。
 
@@ -411,7 +415,7 @@ OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?
 
 004まで適用済みのDBは「DBマイグレーションと更新」の手順で引き継ぎます。履歴がなければ `baseline 4` を一度だけ実行し、以後は `up` で未適用分を反映します。005は解析済みの画像・動画・PDFへタグ付けJobを追加するため、保存済みファイルも順次処理します。既存の失敗Jobは詳細画面から再試行してください。
 
-キャラクターはタグとは別の `catalog.asset_characters` テーブルに保存し、推論結果も `catalog.wd14_character_results` に分離します。詳細パネルから追加・削除でき、上限はタグとは独立して512件、1件256バイトです。ヘッダーの「キャラクター」で名前検索・一覧・ワードクラウド・共起グラフを表示し、選択するとそのキャラクターが付いたファイルへ移動します。件数と共起は閲覧可能なAssetだけから集計します。通常のキーワード検索でもキャラクター名が一致するAssetを取得できます。
+キャラクターはタグとは別の `catalog.asset_characters` テーブルに保存し、推論結果も `catalog.character_results` に分離します。詳細パネルから追加・削除でき、上限はタグとは独立して512件、1件256バイトです。ヘッダーの「キャラクター」で名前検索・一覧・ワードクラウド・共起グラフを表示し、選択するとそのキャラクターが付いたファイルへ移動します。件数と共起は閲覧可能なAssetだけから集計します。通常のキーワード検索でもキャラクター名が一致するAssetを取得できます。
 
 検索条件の「キャラクター属性」では「あり」「なし」で、キャラクターを1件以上持つAssetと持たないAssetを絞り込めます。APIでは `has_character=true`・`has_character=false`（POST検索は真偽値配列）を使い、省略で両方、空で0件です。一覧・検索・完全一致・類似・関連コンテンツ・おすすめに適用されます。SPAのURLでは既定を省略し、両方オフを `has_character=none` で表します。
 
@@ -473,9 +477,11 @@ OCMS_TEST_DATABASE_URL='postgres://<user>:<password>@127.0.0.1:<port>/<test-db>?
 
 マイグレーション016は、同じ所有者の同一Blobを指す既存Assetを新しいAssetへ統合します。旧ファイル名は `catalog.asset_aliases` に保存し、タグ・キャラクター・お気に入り・グループ・共有ACL・シリーズ所属・アップロードセッションを残すAssetへ移します。別所有者のAssetは統合しません。以後の完了処理も同じ所有者の既存Assetへ統合し、読み取り時のBlob横断重複排除は行いません。移行前の画面URLのうち統合されたAssetを指すものは404になります。
 
-マイグレーション017は、既存Assetのタグ・キャラクターと、`catalog.wd14_results`・`catalog.wd14_character_results`の推論結果に残る空白を`_`へ置換します。正規化後に同名となる要素は先に現れたものを残し、空のタグは削除します。完了済みJobの再実行や再推論は行いません。更新後は新しいRuntime・Worker・Catalogを同じコードへそろえてください。
+マイグレーション017は、既存Assetのタグ・キャラクターと、`catalog.tag_results`・`catalog.character_results`の推論結果に残る空白を`_`へ置換します。正規化後に同名となる要素は先に現れたものを残し、空のタグは削除します。完了済みJobの再実行や再推論は行いません。更新後は新しいRuntime・Worker・Catalogを同じコードへそろえてください。
 
 マイグレーション018は、キャラクター代表画像の `catalog.character_icons` と、代表画像の顔クロップを生成する `character.icon` Job種別を追加します。既存画像の一括顔クロップや選定は行わず、キャラクター一覧の初回表示で代表画像を選定し、その画像の初回プレビューで顔クロップを生成します。Runtime・Worker・Catalog・Transferを同じコードへ更新してください。選定・ACLフォールバックの検証は `python3 scripts/characters-integration.py`、マイグレーションの検証は `python3 scripts/migration-integration.py` です。
+
+マイグレーション019は、`catalog_app`・`transfer_app`・`media_app`・`search_app` のパスワードをそれぞれ別のセッション設定から設定し、各スキーマのテーブル権限を `SELECT`・`INSERT`・`UPDATE`・`DELETE` に限定します。更新前に `python3 scripts/dev-init.py` を再実行して既存 `.env` に不足分だけを追記するか、`CATALOG_DB_PASSWORD`・`TRANSFER_DB_PASSWORD`・`MEDIA_DB_PASSWORD`・`SEARCH_DB_PASSWORD` を設定してください。既存の `.env` の値は変更されません。
 
 顔クロップJobの回帰テストは、FFmpegと全マイグレーション済みの使い捨てDBで実行します。RuntimeとTransferの応答を疑似化し、`character.icon` Jobの画像取得、顔検出呼び出し、WebP生成、派生Blob保存を確認します。FFmpegのない環境ではスキップされます。
 
@@ -587,7 +593,7 @@ docker compose up -d --wait transfer
 docker compose exec transfer ocms reconcile
 ```
 
-確定後にAsset参照がなくなったBlobを削除するGC、Upload期限切れAssetの清掃、DB/S3バックアップは未実装です。論理削除だけでは物理容量は解放しません。
+確定後にAsset参照がなくなったBlobは、Transferの定期メンテナンスが未参照期間を確認して削除予定へ移し、既定24時間の猶予後に再確認してS3とCatalog・Media・Searchの関連行を回収します（`GC_GRACE_SECONDS` で変更、手動は `docker compose exec transfer ocms gc`）。期限切れUpload Session・配送済みOutbox・古いJobとチェックポイントも同メンテナンスで整理します。DB/S3バックアップは未実装のため、運用側で用意してください。
 
 ## 構成と開発規約
 

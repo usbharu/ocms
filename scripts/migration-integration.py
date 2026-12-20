@@ -21,6 +21,13 @@ network = name + '-network'
 volume = name + '-data'
 password = secrets.token_hex(24)
 app_password = secrets.token_hex(24) + "'quoted"
+role_passwords = {
+    'CATALOG_DB_PASSWORD': secrets.token_hex(24) + "'catalog",
+    'TRANSFER_DB_PASSWORD': secrets.token_hex(24) + "'transfer",
+    'MEDIA_DB_PASSWORD': secrets.token_hex(24) + "'media",
+    'SEARCH_DB_PASSWORD': secrets.token_hex(24) + "'search",
+}
+secrets_to_redact = [password, app_password, *role_passwords.values()]
 
 
 def docker(*cmd, input=None, expected=0):
@@ -43,7 +50,7 @@ def check(label):
 with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as temp:
     temp = Path(temp)
     envfile = temp / 'test.env'
-    envfile.write_text('POSTGRES_USER=ocms\nPOSTGRES_DB=ocms\nPOSTGRES_PASSWORD=' + password + '\nDATABASE_URL=postgres://ocms:' + password + '@postgres:5432/ocms?sslmode=disable\nAPP_DB_PASSWORD=' + app_password + '\nMIGRATIONS_DIR=/test-migrations\n')
+    envfile.write_text('POSTGRES_USER=ocms\nPOSTGRES_DB=ocms\nPOSTGRES_PASSWORD=' + password + '\nDATABASE_URL=postgres://ocms:' + password + '@postgres:5432/ocms?sslmode=disable\nAPP_DB_PASSWORD=' + app_password + '\n' + ''.join(key + '=' + value + '\n' for key, value in role_passwords.items()) + 'MIGRATIONS_DIR=/test-migrations\n')
     with envfile.open('a') as stream:
         stream.write('S3_ACCESS_KEY=test-only\nS3_SECRET_KEY=test-only\nINTERNAL_TOKEN=' + secrets.token_hex(24) + '\n')
     envfile.chmod(0o600)
@@ -66,8 +73,8 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         result = docker('run', '--rm', '--network', network, '--env-file', str(envfile),
                         '-v', str(migrations) + ':/test-migrations:ro', args.image,
                         'migrate', *command, expected=None)
-        assert password not in result.stdout + result.stderr
-        assert app_password not in result.stdout + result.stderr
+        for secret in secrets_to_redact:
+            assert secret not in result.stdout + result.stderr
         if expected == 0:
             assert result.returncode == 0, 'migration unexpectedly failed: ' + result.stderr[-120:]
         else:
@@ -108,10 +115,12 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         # Password substitution remains correct even with a quote in the password.
         docker('run', '--rm', '--network', network, '--env-file', str(envfile),
                '-e', 'PGHOST=postgres', '-e', 'PGUSER=catalog_app', '-e', 'PGDATABASE=ocms',
-               '-e', 'PGPASSWORD=' + app_password, '--entrypoint', 'psql', args.postgres_image,
+               '-e', 'PGPASSWORD=' + role_passwords['CATALOG_DB_PASSWORD'], '--entrypoint', 'psql', args.postgres_image,
                '-XqAt', '-c', 'SELECT count(*) FROM catalog.assets')
         # Check with pg_authid too, without returning hashes or passwords.
         assert sql("SELECT count(*) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app') AND rolpassword IS NOT NULL") == '4'
+        assert sql("SELECT count(DISTINCT rolpassword) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app')") == '4'
+        assert sql("SELECT count(*) FROM information_schema.role_table_grants WHERE grantee IN ('catalog_app','transfer_app','media_app','search_app') AND privilege_type IN ('TRUNCATE','REFERENCES','TRIGGER')") == '0'
         sql("INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type,status) VALUES(gen_random_uuid(),gen_random_uuid(),'tags.generate','completed')")
         run('up')
         assert sql("SELECT status FROM media.processing_jobs LIMIT 1") == 'completed'
@@ -195,7 +204,8 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         result = run('up', expected=1)
         assert 'MIGRATION_SQL_FAILED' in result.stderr
         logs = docker('logs', name).stdout + docker('logs', name).stderr
-        assert password not in logs and app_password not in logs, 'credentials leaked in test PostgreSQL logs'
+        for secret in secrets_to_redact:
+            assert secret not in logs, 'credentials leaked in test PostgreSQL logs'
         check('driver errors and verbose PostgreSQL logs omit generated credentials')
         sql('DROP ROLE catalog_app;')
         run('force', '-1')
@@ -203,20 +213,23 @@ with tempfile.TemporaryDirectory(prefix='migration-', dir=root / '.cache') as te
         assert sql('SELECT version FROM public.schema_migrations') == str(latest)
         check('first-migration rollback recovers with the upstream nil version (-1)')
 
-        # Migrations 016 and 017 are seeded and applied one at a time.
+        # Migrations after 015 are restored in order so each upgrade path is exercised.
         reset()
-        merge = migrations / '016_merge_duplicate_assets.up.sql'
-        normalize = migrations / '017_normalize_tags.up.sql'
-        stash016 = temp / '016-stash'
-        stash017 = temp / '017-stash'
-        stash018 = temp / '018-stash'
-        stash016.mkdir()
-        stash017.mkdir()
-        stash018.mkdir()
-        shutil.move(str(merge), stash016 / merge.name)
-        shutil.move(str(normalize), stash017 / normalize.name)
-        icons = migrations / '018_character_icons.up.sql'
-        shutil.move(str(icons), stash018 / icons.name)
+        deferred = temp / 'deferred'
+        deferred.mkdir()
+        for migration in sorted(migrations.glob('*.up.sql')):
+            if int(migration.name.split('_')[0]) >= 16:
+                shutil.move(str(migration), deferred / migration.name)
+
+        def restore(number):
+            restored = []
+            for migration in deferred.glob(f'{number:03d}_*.up.sql'):
+                target = migrations / migration.name
+                shutil.move(str(migration), target)
+                restored.append(target)
+            assert restored, f'missing migration {number}'
+            return restored
+
         run('up')
         p1, p2 = ('11111111-1111-4111-8111-111111111111',
                   '22222222-2222-4222-8222-222222222222')
@@ -267,7 +280,7 @@ INSERT INTO catalog.series_members(series_id,asset_id,position,composite) VALUES
             'group': f"AND EXISTS(SELECT 1 FROM catalog.asset_groups g WHERE g.principal_id='{p1}' AND g.asset_id=a.id)",
         }.items()}
         before_p2 = visible(p2)
-        shutil.move(str(stash016 / merge.name), merge)
+        merge, = restore(16)
         run('up')
         after = {name: visible(p1, extra) for name, extra in {
             'all': '', 'tag-one': "AND 'one'=ANY(a.tags)", 'tag-two': "AND 'two'=ANY(a.tags)",
@@ -306,7 +319,7 @@ INSERT INTO catalog.wd14_results(blob_id,tags,model_id,model_revision) VALUES
 INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_revision) VALUES
  ('{b3}',ARRAY['long hair','long_hair','solo'],'test','test');
 """)
-        shutil.move(str(stash017 / normalize.name), normalize)
+        normalize, = restore(17)
         run('up')
         assert sql(f"SELECT tags::text FROM catalog.assets WHERE id='{a5}'") == '{long_hair,solo,blue_eyes}'
         assert sql(f"SELECT string_agg(name,',' ORDER BY position) FROM catalog.asset_characters WHERE asset_id='{a5}'") == 'long_hair,solo,blue_eyes'
@@ -316,12 +329,33 @@ INSERT INTO catalog.wd14_character_results(blob_id,characters,model_id,model_rev
         assert sql(f"SELECT wd14_tagged::text||':'||wd14_characters_tagged::text FROM catalog.assets WHERE id='{a5}'") == 'true:true'
         check('017 normalizes tags, characters and cached inference without reprocessing')
 
-        shutil.move(str(stash018 / icons.name), icons)
+        icons, = restore(18)
         run('up')
         assert sql("SELECT to_regclass('catalog.character_icons') IS NOT NULL") == 't'
         assert sql("SELECT count(*) FROM catalog.character_icons") == '0'
         sql("INSERT INTO media.processing_jobs(event_id,source_blob_id,job_type) VALUES(gen_random_uuid(),gen_random_uuid(),'character.icon')")
         check('018 adds shared character icons and the on-demand face job type')
+
+        roles, = restore(19)
+        run('up')
+        assert sql("SELECT count(DISTINCT rolpassword) FROM pg_authid WHERE rolname IN ('catalog_app','transfer_app','media_app','search_app')") == '4'
+        check('019 separates role passwords and removes non-DML table privileges')
+
+        gc, = restore(20)
+        run('up')
+        assert sql("SELECT to_regclass('storage.blobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='storage' AND table_name='blobs' AND column_name='deleting_at')") == 't'
+        check('020 adds blob collection state and purge indexes')
+
+        merge_lock, = restore(21)
+        run('up')
+        assert sql("SELECT prosrc LIKE '%keep_id < duplicate_id%' FROM pg_proc WHERE proname='merge_asset'") == 't'
+        check('021 orders merge_asset row locks deterministically')
+
+        rename_cleanup, = restore(22)
+        run('up')
+        assert sql("SELECT to_regclass('catalog.tag_results') IS NOT NULL AND to_regclass('catalog.character_results') IS NOT NULL AND to_regclass('catalog.rating_results') IS NOT NULL AND to_regclass('catalog.wd14_results') IS NULL") == 't'
+        assert sql("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='catalog' AND table_name='assets' AND column_name='tagged') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='storage' AND table_name='upload_objects' AND column_name='source_blob_id') = false") == 't'
+        check('022 renames inference tables and removes unused upload_objects column')
 
         # Use the real Compose dependency graph on a separate empty database.
         # No port mappings or existing development containers are involved.

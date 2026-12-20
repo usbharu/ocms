@@ -26,11 +26,13 @@ import (
 )
 
 type Service struct {
-	DB              *pgxpool.Pool
-	S3              *minio.Client
-	Keys            *cryptostore.Keyring
-	Bucket, Catalog string
-	MaxSize         int64
+	DB                     *pgxpool.Pool
+	S3                     *minio.Client
+	Keys                   *cryptostore.Keyring
+	Bucket                 string
+	Catalog, Media, Search string
+	MaxSize                int64
+	locks                  operationLocks
 }
 
 func New(ctx context.Context, db *pgxpool.Pool, max int64) (*Service, error) {
@@ -52,7 +54,7 @@ func New(ctx context.Context, db *pgxpool.Pool, max int64) (*Service, error) {
 			return nil, errors.New("cannot create S3 bucket")
 		}
 	}
-	return &Service{DB: db, S3: client, Keys: keys, Bucket: bucket, Catalog: os.Getenv("CATALOG_URL"), MaxSize: max}, nil
+	return &Service{DB: db, S3: client, Keys: keys, Bucket: bucket, Catalog: os.Getenv("CATALOG_URL"), Media: os.Getenv("MEDIA_URL"), Search: os.Getenv("SEARCH_URL"), MaxSize: max}, nil
 }
 func (s *Service) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -76,9 +78,14 @@ func id() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 func (s *Service) upload(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var u catalog.Upload
 	principal := r.Header.Get("X-Principal")
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/uploads/"+r.PathValue("id"), principal, nil, &u); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "uploads", id), principal, nil, &u); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -98,7 +105,7 @@ func (s *Service) complete(w http.ResponseWriter, r *http.Request, u catalog.Upl
 	var result struct {
 		AssetID string `json:"asset_id"`
 	}
-	err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/uploads/"+u.ID+"/complete", r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result)
+	err := platform.Call(r.Context(), "POST", platform.URLPath(s.Catalog, "internal", "uploads", u.ID, "complete"), r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result)
 	if err != nil {
 		platform.RespondError(w, err)
 		return
@@ -157,9 +164,14 @@ func ParseRange(value string, size int64) (start, end int64, partial bool, err e
 	return start, end, true, nil
 }
 func (s *Service) download(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !platform.ValidID(id) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	principal := r.Header.Get("X-Principal")
 	var a catalog.Asset
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/internal/assets/"+r.PathValue("id")+"/authorize?action=read", principal, nil, &a); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "internal", "assets", id)+"/authorize?action=read", principal, nil, &a); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -169,6 +181,14 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request) {
 	}
 	s.serveBlob(w, r, a, principal)
 }
+func setMediaHeaders(w http.ResponseWriter, mime string) {
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Serve user-uploaded bytes as an inert sandbox even if a legacy row has
+	// an active media type.
+	w.Header().Set("Content-Security-Policy", "sandbox")
+}
+
 func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.Asset, principal string) {
 	ctx, endSpan := platform.Span(r.Context(), "transfer.decrypt_range")
 	defer endSpan()
@@ -213,7 +233,7 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.As
 		if cacheable {
 			w.Header().Set("Cache-Control", "private, no-cache")
 		}
-		w.Header().Set("Content-Type", a.MIME)
+		setMediaHeaders(w, a.MIME)
 		w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 		return
 	}
@@ -223,6 +243,7 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.As
 		return
 	}
 	stream, err := cryptostore.Stream(dek, prefix, start)
+	clear(dek)
 	if err != nil {
 		platform.Error(w, 503, "CRYPTO_UNAVAILABLE")
 		return
@@ -250,12 +271,11 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, a catalog.As
 		}
 		defer object.Close()
 	}
-	w.Header().Set("Content-Type", a.MIME)
+	setMediaHeaders(w, a.MIME)
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	if cacheable {
 		w.Header().Set("Cache-Control", "private, no-cache")
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if partial {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 		w.WriteHeader(206)
@@ -309,23 +329,13 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, i := range items {
-		conn, e := s.DB.Acquire(ctx)
-		if e != nil {
+		var safe bool
+		if e := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM storage.upload_objects u WHERE u.id=$1 AND u.state IN ('writing','duplicate') AND NOT EXISTS(SELECT 1 FROM storage.blobs b WHERE b.object_key=u.object_key))`, i.id).Scan(&safe); e != nil {
 			return e
 		}
-		var locked bool
-		e = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, i.upload).Scan(&locked)
-		if e == nil && locked {
-			var safe bool
-			e = conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM storage.upload_objects u WHERE u.id=$1 AND u.state IN ('writing','duplicate') AND NOT EXISTS(SELECT 1 FROM storage.blobs b WHERE b.object_key=u.object_key))`, i.id).Scan(&safe)
-			if e == nil && safe {
-				s.cleanupObject(ctx, conn, i.id, i.key)
-			}
-			if _, e = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, i.upload); e != nil {
-				_ = conn.Conn().Close(context.Background())
-			}
+		if safe {
+			s.cleanupObject(ctx, s.DB, i.id, i.key)
 		}
-		conn.Release()
 	}
 	return nil
 }
@@ -354,6 +364,7 @@ func (s *Service) Rewrap(ctx context.Context) error {
 			return err
 		}
 		keyID, wrapped, nonce, err = s.Keys.Wrap(blob, dek)
+		clear(dek)
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE storage.blobs SET master_key_id=$2,encrypted_dek=$3,dek_wrap_nonce=$4 WHERE id=$1`, blob, keyID, wrapped, nonce)
 		}

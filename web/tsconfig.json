@@ -15,8 +15,14 @@
   },
   "include": [
     "src",
+    "tests",
+    "live-tests",
+    "playwright.config.ts",
+    "playwright.live.config.ts",
+    "playwright.routing.config.ts",
     ".storybook/*.ts",
     ".storybook/*.tsx",
+    "vitest.config.ts",
     "vitest.storybook.config.ts"
   ]
 }

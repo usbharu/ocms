@@ -52,36 +52,6 @@ func (s *Service) blobInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	platform.JSON(w, 200, map[string]string{"mime_type": mime})
 }
-func (s *Service) blobState(w http.ResponseWriter, r *http.Request) {
-	if !validID(r.PathValue("id")) {
-		platform.Error(w, 404, "NOT_FOUND")
-		return
-	}
-	var in struct {
-		Status string `json:"status"`
-	}
-	if !platform.Decode(w, r, &in) {
-		return
-	}
-	if in.Status != "processing" && in.Status != "ready" && in.Status != "failed" {
-		platform.Error(w, 400, "INVALID_REQUEST")
-		return
-	}
-	_, err := s.DB.Exec(r.Context(), `UPDATE catalog.assets a SET status=$2,updated_at=now() WHERE a.deleted_at IS NULL AND EXISTS(SELECT 1 FROM catalog.asset_originals o WHERE o.asset_id=a.id AND o.blob_id=$1) AND a.status IS DISTINCT FROM $2`, r.PathValue("id"), in.Status)
-	if err != nil {
-		platform.RespondError(w, err)
-		return
-	}
-	if _, err = s.DB.Exec(r.Context(), applyWD14Tags, r.PathValue("id")); err != nil {
-		platform.RespondError(w, err)
-		return
-	}
-	if err = s.reconcileCharacters(r.Context(), r.PathValue("id")); err != nil {
-		platform.RespondError(w, err)
-		return
-	}
-	w.WriteHeader(204)
-}
 func (s *Service) authorizeBlobs(w http.ResponseWriter, r *http.Request) {
 	if !guard(w, r) {
 		return

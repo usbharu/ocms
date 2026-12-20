@@ -60,6 +60,24 @@ func TestEnvelopeRotationAndRanges(t *testing.T) {
 	if _, err = Stream(dek, prefix, -1); err == nil {
 		t.Fatal("negative offset accepted")
 	}
+	if _, _, _, err = k.Wrap(id, dek[:31]); err == nil {
+		t.Fatal("wrong DEK length accepted")
+	}
+	if _, err = k.Unwrap(id, keyID, wrapped[:len(wrapped)-1], nonce); err == nil {
+		t.Fatal("truncated wrapped DEK accepted")
+	}
+	nonce = Random(12)
+	sealed, err := Seal(dek, nonce, []byte("payload"), []byte("aad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := Open(dek, nonce, sealed, []byte("aad"))
+	if err != nil || string(plain) != "payload" {
+		t.Fatal("sealed payload could not be opened")
+	}
+	if _, err = Open(dek, nonce, sealed, []byte("other")); err == nil {
+		t.Fatal("wrong AAD accepted")
+	}
 }
 func TestRejectInvalidKeyConfiguration(t *testing.T) {
 	for _, data := range []string{"active_key_id: missing\nkeys: {}", "active_key_id: x\nkeys:\n  x: SECRET_NOT_A_KEY", "active_key_id: x\nkeys:\n  x: YQ==", "unknown: true"} {

@@ -3,15 +3,13 @@ package transfer
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,33 +39,10 @@ func partLength(size int64, number int) (int64, error) {
 	return min(remaining, uploadPartSize), nil
 }
 
-// All mutations and collection of one upload share a nonblocking session lock.
-func (s *Service) lockParts(ctx context.Context, upload string) (*pgxpool.Conn, func(), error) {
-	conn, err := s.DB.Acquire(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	var locked bool
-	err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, "parts:"+upload).Scan(&locked)
-	if err != nil || !locked {
-		conn.Release()
-		if err == nil {
-			err = &storeFailure{409, "UPLOAD_IN_PROGRESS"}
-		}
-		return nil, nil, err
-	}
-	return conn, func() {
-		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, e := conn.Exec(c, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, "parts:"+upload); e != nil {
-			_ = conn.Conn().Close(c)
-		}
-		conn.Release()
-	}, nil
-}
-
-func loadParts(ctx context.Context, conn *pgxpool.Conn, upload string) ([]uploadPart, error) {
-	rows, err := conn.Query(ctx, `SELECT part_number,size_bytes,object_key,sha256,master_key_id,encrypted_dek,dek_wrap_nonce,data_nonce,ready FROM storage.upload_parts WHERE upload_id=$1 ORDER BY part_number`, upload)
+// All mutations and collection of one upload share an in-process attempt lock;
+// database connections are released between short statements.
+func loadParts(ctx context.Context, db *pgxpool.Pool, upload string) ([]uploadPart, error) {
+	rows, err := db.Query(ctx, `SELECT part_number,size_bytes,object_key,sha256,master_key_id,encrypted_dek,dek_wrap_nonce,data_nonce,ready FROM storage.upload_parts WHERE upload_id=$1 ORDER BY part_number`, upload)
 	if err != nil {
 		return nil, err
 	}
@@ -84,8 +59,13 @@ func loadParts(ctx context.Context, conn *pgxpool.Conn, upload string) ([]upload
 }
 
 func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
+	uploadID := r.PathValue("id")
+	if !platform.ValidID(uploadID) {
+		platform.Error(w, 404, "NOT_FOUND")
+		return
+	}
 	var u catalog.Upload
-	if err := platform.Call(r.Context(), "GET", s.Catalog+"/api/v1/uploads/"+r.PathValue("id"), r.Header.Get("X-Principal"), nil, &u); err != nil {
+	if err := platform.Call(r.Context(), "GET", platform.URLPath(s.Catalog, "api", "v1", "uploads", uploadID), r.Header.Get("X-Principal"), nil, &u); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -93,13 +73,13 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 413, "UPLOAD_TOO_LARGE")
 		return
 	}
-	conn, unlock, err := s.lockParts(r.Context(), u.ID)
-	if err != nil {
-		storeError(w, err)
+	unlock, ok := s.locks.tryLock("parts:" + u.ID)
+	if !ok {
+		storeError(w, &storeFailure{409, "UPLOAD_IN_PROGRESS"})
 		return
 	}
 	defer unlock()
-	parts, err := loadParts(r.Context(), conn, u.ID)
+	parts, err := loadParts(r.Context(), s.DB, u.ID)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -129,7 +109,7 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reader := &partsReader{ctx: r.Context(), service: s, parts: parts, uploadID: u.ID}
-		blob, err := s.storeWithConn(r.Context(), conn, reader, u.Size, u.ID)
+		blob, err := s.store(r.Context(), reader, u.Size, u.ID)
 		if err != nil {
 			storeError(w, err)
 			return
@@ -138,11 +118,11 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 		var result struct {
 			AssetID string `json:"asset_id"`
 		}
-		if err := platform.Call(r.Context(), "POST", s.Catalog+"/internal/uploads/"+u.ID+"/complete", r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result); err != nil {
+		if err := platform.Call(r.Context(), "POST", platform.URLPath(s.Catalog, "internal", "uploads", u.ID, "complete"), r.Header.Get("X-Principal"), map[string]string{"blob_id": blob}, &result); err != nil {
 			platform.RespondError(w, err)
 			return
 		}
-		s.removeParts(r.Context(), conn, u.ID, parts)
+		s.removeParts(r.Context(), u.ID, parts)
 		platform.Audit(r.Context(), "transfer.stored", r.Header.Get("X-Principal"), u.AssetID)
 		platform.JSON(w, 200, map[string]string{"upload_id": u.ID, "asset_id": result.AssetID, "state": "completed"})
 		return
@@ -166,7 +146,7 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 	for _, p := range parts {
 		if p.Number == number {
 			if !p.Ready {
-				s.removeParts(r.Context(), conn, u.ID, []uploadPart{p})
+				s.removeParts(r.Context(), u.ID, []uploadPart{p})
 				break
 			}
 			if !bytes.Equal(p.Hash, hash[:]) {
@@ -181,25 +161,29 @@ func (s *Service) parts(w http.ResponseWriter, r *http.Request) {
 	dek := cryptostore.Random(32)
 	p.KeyID, p.Wrapped, p.WrapNonce, err = s.Keys.Wrap(p.Key, dek)
 	if err != nil {
+		clear(dek)
 		platform.Error(w, 503, "CRYPTO_UNAVAILABLE")
 		return
 	}
-	block, _ := aes.NewCipher(dek)
-	gcm, _ := cipher.NewGCM(block)
-	p.Nonce = cryptostore.Random(gcm.NonceSize())
-	encrypted := gcm.Seal(nil, p.Nonce, plain, []byte(fmt.Sprintf("%s:%d", u.ID, number)))
+	p.Nonce = cryptostore.Random(12)
+	encrypted, err := cryptostore.Seal(dek, p.Nonce, plain, []byte(fmt.Sprintf("%s:%d", u.ID, number)))
+	clear(dek)
+	if err != nil {
+		platform.Error(w, 503, "CRYPTO_UNAVAILABLE")
+		return
+	}
 	// Register before S3 I/O so collection can recover interrupted writes.
-	_, err = conn.Exec(r.Context(), `INSERT INTO storage.upload_parts(upload_id,part_number,object_key,size_bytes,sha256,master_key_id,encrypted_dek,dek_wrap_nonce,data_nonce) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, u.ID, number, p.Key, size, p.Hash, p.KeyID, p.Wrapped, p.WrapNonce, p.Nonce)
+	_, err = s.DB.Exec(r.Context(), `INSERT INTO storage.upload_parts(upload_id,part_number,object_key,size_bytes,sha256,master_key_id,encrypted_dek,dek_wrap_nonce,data_nonce) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, u.ID, number, p.Key, size, p.Hash, p.KeyID, p.Wrapped, p.WrapNonce, p.Nonce)
 	if err == nil {
 		_, err = s.S3.PutObject(r.Context(), s.Bucket, p.Key, bytes.NewReader(encrypted), int64(len(encrypted)), minio.PutObjectOptions{ContentType: "application/octet-stream"})
 	}
 	if err == nil {
-		_, err = conn.Exec(r.Context(), `UPDATE storage.upload_parts SET ready=true WHERE upload_id=$1 AND part_number=$2`, u.ID, number)
+		_, err = s.DB.Exec(r.Context(), `UPDATE storage.upload_parts SET ready=true WHERE upload_id=$1 AND part_number=$2`, u.ID, number)
 	}
 	if err != nil {
 		// An uncertain S3 result must not make an incomplete part appear received.
 		// Retain its intent for GC, but allow the same part to be uploaded again.
-		s.removeParts(r.Context(), conn, u.ID, []uploadPart{p})
+		s.removeParts(r.Context(), u.ID, []uploadPart{p})
 		platform.Error(w, 503, "UPLOAD_FAILED")
 		return
 	}
@@ -250,19 +234,8 @@ func (r *partsReader) Read(dst []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		block, err := aes.NewCipher(dek)
-		if err != nil {
-			return 0, err
-		}
-		gcm, err := cipher.NewGCM(block)
-		if err != nil {
-			return 0, err
-		}
-		if len(p.Nonce) != gcm.NonceSize() {
-			return 0, errors.New("invalid part nonce")
-		}
-		// Bind ciphertext to both the session and part number.
-		plain, err := gcm.Open(nil, p.Nonce, encrypted, []byte(fmt.Sprintf("%s:%d", r.uploadID, p.Number)))
+		plain, err := cryptostore.Open(dek, p.Nonce, encrypted, []byte(fmt.Sprintf("%s:%d", r.uploadID, p.Number)))
+		clear(dek)
 		if err != nil {
 			return 0, err
 		}
@@ -271,12 +244,14 @@ func (r *partsReader) Read(dst []byte) (int, error) {
 	return r.current.Read(dst)
 }
 
-func (s *Service) removeParts(ctx context.Context, conn *pgxpool.Conn, upload string, parts []uploadPart) {
+func (s *Service) removeParts(ctx context.Context, upload string, parts []uploadPart) {
 	for _, p := range parts {
 		if err := s.S3.RemoveObject(ctx, s.Bucket, p.Key, minio.RemoveObjectOptions{}); err != nil {
 			continue
 		}
-		_, _ = conn.Exec(ctx, `DELETE FROM storage.upload_parts WHERE upload_id=$1 AND part_number=$2 AND object_key=$3`, upload, p.Number, p.Key)
+		if _, err := s.DB.Exec(ctx, `DELETE FROM storage.upload_parts WHERE upload_id=$1 AND part_number=$2 AND object_key=$3`, upload, p.Number, p.Key); err != nil {
+			slog.WarnContext(ctx, "transfer.part_cleanup_retry", "upload_id", upload, "part_number", p.Number)
+		}
 	}
 }
 
@@ -300,17 +275,13 @@ func (s *Service) reconcileParts(ctx context.Context) error {
 		return err
 	}
 	for _, u := range uploads {
-		conn, unlock, err := s.lockParts(ctx, u)
-		if err != nil {
-			var failure *storeFailure
-			if errors.As(err, &failure) {
-				continue
-			}
-			return err
+		unlock, ok := s.locks.tryLock("parts:" + u)
+		if !ok {
+			continue
 		}
-		parts, e := loadParts(ctx, conn, u)
+		parts, e := loadParts(ctx, s.DB, u)
 		if e == nil {
-			s.removeParts(ctx, conn, u, parts)
+			s.removeParts(ctx, u, parts)
 		}
 		unlock()
 		if e != nil {
@@ -338,6 +309,7 @@ func (s *Service) rewrapParts(ctx context.Context) error {
 			if err == nil {
 				p.KeyID, p.Wrapped, p.WrapNonce, err = s.Keys.Wrap(p.Key, dek)
 			}
+			clear(dek)
 			if err == nil {
 				_, err = tx.Exec(ctx, `UPDATE storage.upload_parts SET master_key_id=$2,encrypted_dek=$3,dek_wrap_nonce=$4 WHERE object_key=$1`, p.Key, p.KeyID, p.Wrapped, p.WrapNonce)
 			}

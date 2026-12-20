@@ -39,6 +39,7 @@ func TestSeriesTitleAndBlobIdentity(t *testing.T) {
 
 func TestSeriesSuggestionsLimitAfterRanking(t *testing.T) {
 	t.Setenv("INTERNAL_TOKEN", strings.Repeat("t", 32))
+	const seed = "00000000-0000-4000-8000-000000000001"
 	for _, count := range []int{0, 19, 20, 21, 200} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			assets := []catalog.Asset{}
@@ -51,8 +52,16 @@ func TestSeriesSuggestionsLimitAfterRanking(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/api/v1/assets/seed":
-					json.NewEncoder(w).Encode(catalog.Asset{ID: "seed", Filename: "comic 001.png"})
+				case "/internal/assets/batch":
+					var in struct {
+						AssetIDs []string `json:"asset_ids"`
+					}
+					if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.AssetIDs) != 1 || in.AssetIDs[0] != seed {
+						t.Errorf("unexpected batch request: %+v", in)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{"assets": []catalog.Asset{{ID: seed, Filename: "comic 001.png"}}})
 				case "/internal/series-candidates":
 					json.NewEncoder(w).Encode(map[string]any{"assets": assets})
 				default:
@@ -61,7 +70,7 @@ func TestSeriesSuggestionsLimitAfterRanking(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/series/suggestions", strings.NewReader(`{"kind":"collection","member_ids":["seed"]}`))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/series/suggestions", strings.NewReader(`{"kind":"collection","member_ids":["`+seed+`"]}`))
 			req.Header.Set("X-Service-Token", strings.Repeat("t", 32))
 			req.Header.Set("X-Principal", "owner")
 			w := httptest.NewRecorder()

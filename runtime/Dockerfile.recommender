@@ -1,0 +1,9 @@
+FROM python:3.12-slim-bookworm
+WORKDIR /app
+COPY runtime/requirements-recommendation.txt .
+RUN pip install --no-cache-dir -r requirements-recommendation.txt
+RUN useradd -u 10001 -m app
+COPY runtime/recommendation_server.py runtime/recommendation_engine.py runtime/telemetry.py ./
+USER app
+ENV PYTHONDONTWRITEBYTECODE=1
+CMD ["uvicorn", "recommendation_server:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

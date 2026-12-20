@@ -7,11 +7,13 @@ export function UploadProgress({
   tasks,
   busy,
   onRetry,
+  onCancel,
 }: {
   value: number;
   tasks?: UploadTask[];
   busy?: boolean;
   onRetry?: (task: UploadTask) => void;
+  onCancel?: () => void;
 }) {
   if (tasks)
     return (
@@ -20,6 +22,16 @@ export function UploadProgress({
           {tasks.filter((task) => task.state === 'completed').length} /{' '}
           {tasks.length} 件完了
         </div>
+        {busy && onCancel && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            aria-label="アップロードをキャンセル"
+          >
+            キャンセル
+          </Button>
+        )}
         <ul>
           {tasks.map((task) => (
             <li key={task.id}>

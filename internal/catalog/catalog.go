@@ -56,7 +56,6 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("GET /internal/events", s.events)
 	m.HandleFunc("POST /internal/events/{id}/ack", s.ackEvent)
 	m.HandleFunc("GET /internal/blobs/{id}/info", s.blobInfo)
-	m.HandleFunc("POST /internal/blobs/{id}/state", s.blobState)
 	m.HandleFunc("POST /internal/blobs/{id}/processing-state", s.updateBlobProcessingState)
 	m.HandleFunc("POST /internal/blobs/{id}/tags", s.blobTags)
 	m.HandleFunc("POST /internal/authorize-blobs", s.authorizeBlobs)
@@ -76,24 +75,14 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("PATCH /api/v1/assets/{id}", s.patch)
 	m.HandleFunc("DELETE /api/v1/assets/{id}", s.remove)
 	m.HandleFunc("POST /internal/assets/{id}/grants", s.grant)
+	m.HandleFunc("POST /internal/assets/batch", s.assetsBatch)
+	m.HandleFunc("POST /internal/blobs/referenced", s.referencedBlobs)
+	m.HandleFunc("POST /internal/blobs/purge", s.purgeBlobs)
+	m.HandleFunc("POST /internal/maintenance", s.maintenance)
 	return platform.Internal(m)
 }
 func user(r *http.Request) string { return r.Header.Get("X-Principal") }
-func validID(v string) bool {
-	if len(v) != 36 {
-		return false
-	}
-	for i, c := range v {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if c != '-' {
-				return false
-			}
-		} else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+func validID(v string) bool       { return platform.ValidID(v) }
 func guard(w http.ResponseWriter, r *http.Request) bool {
 	if !validID(user(r)) {
 		platform.Error(w, 401, "AUTH_REQUIRED")
@@ -141,7 +130,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	if !platform.Decode(w, r, &in) {
 		return
 	}
-	if strings.TrimSpace(in.Filename) == "" || len(in.Filename) > 1024 || in.Size < 0 || in.Size > s.MaxSize || !(strings.HasPrefix(in.MIME, "image/") || strings.HasPrefix(in.MIME, "video/") || strings.HasPrefix(in.MIME, "audio/") || in.MIME == "application/pdf") {
+	if strings.TrimSpace(in.Filename) == "" || len(in.Filename) > 1024 || in.Size < 0 || in.Size > s.MaxSize || !contracts.ValidMediaMIME(in.MIME) {
 		platform.Error(w, 400, "MEDIA_UNSUPPORTED")
 		return
 	}
@@ -663,7 +652,12 @@ func (s *Service) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if err = seriesLock(r.Context(), tx); err != nil {
+	parents, err := parentSeriesIDs(r.Context(), tx, r.PathValue("id"))
+	if err != nil {
+		platform.RespondError(w, err)
+		return
+	}
+	if err = lockAssetKeys(r.Context(), tx, append(parents, r.PathValue("id"))...); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -742,7 +736,7 @@ func (s *Service) grant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if err = seriesLock(r.Context(), tx); err != nil {
+	if err = lockAssetKeys(r.Context(), tx, r.PathValue("id")); err != nil {
 		platform.RespondError(w, err)
 		return
 	}
@@ -771,7 +765,14 @@ func (s *Service) grant(w http.ResponseWriter, r *http.Request) {
 	// A work in multiple collections must not acquire a different ACL from its other parents.
 	if err == nil {
 		var conflict bool
-		err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM catalog.series_members m JOIN catalog.assets a ON a.id=m.series_id JOIN catalog.assets b ON b.id=m.asset_id WHERE (SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=a.id)<>(SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=b.id))`).Scan(&conflict)
+		err = tx.QueryRow(r.Context(), `WITH affected AS (
+ SELECT $1::uuid AS id
+ UNION SELECT asset_id FROM catalog.series_members WHERE series_id=$1
+ UNION SELECT asset_id FROM catalog.series_leaves WHERE series_id=$1
+) SELECT EXISTS(SELECT 1 FROM catalog.series_members m
+ WHERE (m.series_id IN (SELECT id FROM affected) OR m.asset_id IN (SELECT id FROM affected))
+   AND (SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=m.series_id)
+       <>(SELECT coalesce(jsonb_object_agg(principal_id,permission),'{}') FROM catalog.grants WHERE asset_id=m.asset_id))`, r.PathValue("id")).Scan(&conflict)
 		if err == nil && conflict {
 			platform.Error(w, 409, "SERIES_ACL_MISMATCH")
 			return

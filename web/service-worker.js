@@ -5,15 +5,34 @@ const offlinePaths = ['/offline.html', '/offline.css'];
 // Keep this allowlist aligned with BFF's spaPath; API/auth and unknown URLs
 // must retain their network errors rather than receive an HTML fallback.
 function isAppPath(pathname) {
-  return (
+  if (
     [
+      '/groups',
       '/',
       '/library',
       '/tags',
       '/characters',
       '/favorites',
       '/recommendations',
-    ].includes(pathname) || /^\/assets\/[^/]+(?:\/view)?$/.test(pathname)
+      '/series',
+      '/series/new',
+    ].includes(pathname)
+  ) {
+    return true;
+  }
+  const parts = pathname.replace(/^\//, '').split('/');
+  return (
+    pathname.startsWith('/') &&
+    (parts.length === 2 ||
+      (parts.length === 3 &&
+        (parts[2] === 'view' ||
+          (parts[0] === 'series' && parts[2] === 'edit')))) &&
+    (parts[0] === 'assets' ||
+      parts[0] === 'series' ||
+      (parts[0] === 'groups' && parts.length === 2)) &&
+    parts[1] !== '' &&
+    parts[1] !== '.' &&
+    parts[1] !== '..'
   );
 }
 

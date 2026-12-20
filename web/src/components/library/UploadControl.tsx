@@ -33,7 +33,7 @@ export function UploadControl({
         type="file"
         multiple
         aria-label="アップロードするファイル"
-        accept="image/*,video/*,audio/*,application/pdf"
+        accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp,image/tiff,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/ogg,audio/opus,audio/wav,audio/x-wav,audio/flac,audio/mp4,audio/x-m4a,audio/aac,audio/webm,application/pdf"
         disabled={busy}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);

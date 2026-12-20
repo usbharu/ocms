@@ -25,6 +25,8 @@ jobs:
           cache-dependency-path: go.sum
       - run: go test -race ./...
       - run: go vet ./...
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   catalog:
     name: Catalog and search database regressions
@@ -67,7 +69,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run check
+      - run: npm run test:unit
       - run: npm run build
       - run: npm run build-storybook
       - run: npx playwright install --with-deps chromium
@@ -94,7 +98,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m venv .venv
-      - run: .venv/bin/pip install -r runtime/requirements.txt onnxruntime==1.23.2
+      - run: .venv/bin/pip install -r runtime/requirements.txt -r runtime/requirements-ort-cpu.txt
+      - name: Dependency audit
+        run: |
+          .venv/bin/pip install pip-audit
+          .venv/bin/pip-audit -r runtime/requirements.txt -r runtime/requirements-ort-cpu.txt -r runtime/requirements-recommendation.txt
       - run: .venv/bin/python -m unittest discover -s runtime -p 'test_*.py'
 
   migrations:
@@ -134,15 +142,27 @@ jobs:
         include:
           - image: ocms
             dockerfile: Dockerfile
+            target: app
+            build_args: ''
+          - image: ocms-worker
+            dockerfile: Dockerfile
+            target: worker
+            build_args: ''
+          - image: ocms-recommender
+            dockerfile: runtime/Dockerfile.recommender
+            target: ''
             build_args: ''
           - image: ocms-runtime-cpu
             dockerfile: runtime/Dockerfile
+            target: ''
             build_args: RUNTIME_VARIANT=cpu
           - image: ocms-runtime-cuda
             dockerfile: runtime/Dockerfile
+            target: ''
             build_args: RUNTIME_VARIANT=cuda
           - image: ocms-postgres
             dockerfile: infra/postgres/Dockerfile
+            target: ''
             build_args: ''
     steps:
       - uses: actions/checkout@v7
@@ -153,16 +173,23 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: false
+          load: true
+          tags: ${{ matrix.image }}:scan
           build-args: ${{ matrix.build_args }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Scan image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 \
+            image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --no-progress "${{ matrix.image }}:scan"
 
   ci-status:
     name: CI Status
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [go, web, runtime, migrations, images]
+    needs: [go, catalog, web, runtime, migrations, images]
     runs-on: ubuntu-26.04
     steps:
       - name: Check all jobs succeeded
