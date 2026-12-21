@@ -55,7 +55,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
   s3:
-    image: chrislusf/seaweedfs:4.58
+    image: chrislusf/seaweedfs:4.59
     command: mini -dir=/data -ip=s3
     environment:
       S3_BUCKET: media
