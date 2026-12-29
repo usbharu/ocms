@@ -7,23 +7,56 @@ import socket
 import threading
 import time
 from opentelemetry import trace
+from opentelemetry.context import get_current
+from opentelemetry.logs import LogRecord, SeverityNumber, get_logger
 from opentelemetry.propagate import extract
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
 
 
 # How often the process exports its own uptime. A runtime that only answers
 # /healthz records nothing else, so without this an idle service exports an
 # empty payload and looks identical to a dead one in Mimir.
 HEARTBEAT_INTERVAL_SECONDS = 10.0
+
+
+def _severity(level):
+    if level >= logging.CRITICAL:
+        return 'FATAL', SeverityNumber.FATAL
+    if level >= logging.ERROR:
+        return 'ERROR', SeverityNumber.ERROR
+    if level >= logging.WARNING:
+        return 'WARN', SeverityNumber.WARN
+    if level >= logging.INFO:
+        return 'INFO', SeverityNumber.INFO
+    return 'DEBUG', SeverityNumber.DEBUG
+
+
+class LoggingHandler(logging.Handler):
+    """Bridge stdlib log records to the SDK using the stable logs API."""
+
+    def __init__(self, logger_provider):
+        super().__init__()
+        self._logger_provider = logger_provider
+
+    def emit(self, record):
+        severity_text, severity_number = _severity(record.levelno)
+        logger = get_logger(record.name, logger_provider=self._logger_provider)
+        logger.emit(LogRecord(
+            timestamp=int(record.created * 1e9),
+            context=get_current(),
+            severity_text=severity_text,
+            severity_number=severity_number,
+            body=record.getMessage(),
+        ))
 
 
 def instrument(app, service_name='embedding-runtime'):

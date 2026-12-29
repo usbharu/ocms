@@ -21,9 +21,9 @@
     "test:unit": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@radix-ui/react-label": "2.1.21",
-    "@radix-ui/react-progress": "1.2.5",
-    "@radix-ui/react-slot": "1.5.4",
+    "@radix-ui/react-label": "2.1.23",
+    "@radix-ui/react-progress": "1.2.7",
+    "@radix-ui/react-slot": "1.5.6",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cytoscape": "3.35.1",
@@ -36,12 +36,12 @@
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@playwright/test": "1.66.1",
-    "@storybook/addon-a11y": "11.0.7",
-    "@storybook/addon-docs": "11.0.7",
-    "@storybook/addon-vitest": "11.0.7",
-    "@storybook/react-vite": "11.0.7",
+    "@storybook/addon-a11y": "11.1.2",
+    "@storybook/addon-docs": "11.1.2",
+    "@storybook/addon-vitest": "11.1.2",
+    "@storybook/react-vite": "11.1.2",
     "@tailwindcss/vite": "4.3.5",
     "@types/d3-cloud": "1.2.9",
     "@types/react": "19.3.4",
@@ -51,10 +51,10 @@
     "lint-staged": "17.7.1",
     "msw": "3.0.13",
     "msw-storybook-addon": "3.0.3",
-    "storybook": "11.0.7",
+    "storybook": "11.1.2",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "vitest": "5.1.2"
   },
   "lint-staged": {
