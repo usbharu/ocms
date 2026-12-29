@@ -44,7 +44,8 @@ and applied as `data-theme` on `<html>`. The viewer stays dark in both themes.
 - A single top bar: nested-diamond mark, seven underlined workspace tabs, theme
   switch, upload and logout at the edge. No sidebar.
 - Collection screen: query line, kind tabs, rating row, numbered contact sheet (list, grid, detailed grid), inspector panel on the right.
-- Detail inspector: preview, metadata, groups, fold-open processing and renditions.
+- Detail inspector: preview, metadata, groups, fold-open EXIF/metadata viewer, processing and renditions.
+- EXIF/metadata viewer (inside the detail inspector, not the dark file viewer): exposure gauges, focal field-of-view wedge, setting chips, facts, GPS card, VRChat/VRCX world and player card, and ComfyUI/A1111 generation meters and prompt blocks.
 - Tags and characters: search, three views (list, word cloud, graph), the face crop carried into list and graph.
 - Groups, series and recommendations use the same table, frame and form language.
 - Viewer: deep pine ground, framed media, compact control groups; it is the only always-dark surface in the product.

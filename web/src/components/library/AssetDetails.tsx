@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import { type ReactNode, type Ref, useState } from 'react';
 import { Link } from 'react-router';
 import {
   type Asset,
@@ -9,8 +9,10 @@ import {
   type Rendition,
   renditionName,
 } from '../../lib/assets';
+import { supportsMetadata } from '../../lib/exif';
 import { Button } from '../ui/button';
 import { AssetMetadataEditor } from './AssetMetadataEditor';
+import { ExifViewer } from './ExifViewer';
 import { FavoriteButton } from './FavoriteButton';
 import { Status } from './Status';
 
@@ -57,6 +59,7 @@ export function AssetDetails({
   onReprocess: () => void;
   onDelete: () => void;
 }) {
+  const [exifOpen, setExifOpen] = useState(false);
   const mediaURL = (a: Asset) => {
     const d = renditions.find(
       (d) =>
@@ -209,6 +212,15 @@ export function AssetDetails({
         onSearchTag={onSearchTag}
         onSearchCharacter={onSearchCharacter}
       />
+      {!selected.series_kind && supportsMetadata(selected.mime_type) && (
+        <details
+          className="detail-section exif-details"
+          onToggle={(event) => setExifOpen(event.currentTarget.open)}
+        >
+          <summary>EXIF・メタデータ</summary>
+          {exifOpen && <ExifViewer asset={selected} />}
+        </details>
+      )}
       {!selected.series_kind && (
         <details className="detail-section">
           <summary>処理状況</summary>
